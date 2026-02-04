@@ -3,7 +3,37 @@
 SubRelay is a sync platform for FreeTube, NewPipe, Invidious, TubeShelf, and YouTube imports.
 
 ## Quickstart (User, GHCR image)
-1. Create a folder and copy `docker-compose.quickstart.yml` there as `docker-compose.yml`.
+1. Create a `docker-compose.yml`:
+
+```yaml
+services:
+  backend:
+    image: ghcr.io/samumatic/subrelay:${SUBRELAY_TAG:-latest}
+    command: ["/app/subrelay-api"]
+    environment:
+      PORT: "8080"
+      SUBRELAY_DATA_DIR: /app/data
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./backend-data:/app/data
+
+  frontend:
+    image: ghcr.io/samumatic/subrelay:${SUBRELAY_TAG:-latest}
+    command: ["bun", "--cwd", "/app/frontend", "run", "preview", "--host", "0.0.0.0", "--port", "5173"]
+    environment:
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:5173}
+      API_BASE_URL: http://backend:8080
+      PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-http://localhost:8080}
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend-data:/app/frontend/data
+```
+
 2. Create `.env`:
 
 ```env
@@ -13,7 +43,7 @@ BETTER_AUTH_URL=http://localhost:5173
 PUBLIC_API_BASE_URL=http://localhost:8080
 ```
 
-3. Start SubRelay:
+3. Start:
 
 ```bash
 docker compose up -d
@@ -22,27 +52,3 @@ docker compose up -d
 4. Open:
 - Frontend: `http://localhost:5173`
 - Backend API: `http://localhost:8080`
-
-## Local Testing (Build Compose)
-This repo’s root `docker-compose.yml` is for local testing/development and builds images from source.
-
-```bash
-cp .env.example .env
-docker compose up --build
-```
-
-## Local Dev (Bun + Go)
-- Install: `bun run install:all`
-- Frontend: `bun run dev:frontend`
-- Backend: `bun run dev:backend`
-- Both: `bun run dev`
-
-## Stack
-- Frontend: SvelteKit (Svelte 5)
-- Backend: Go
-- Auth: Better Auth
-- Storage: SQLite
-
-## Project Layout
-- `frontend/` SvelteKit UI + auth + companion upload UI
-- `backend/` Go API and import/sync endpoints
