@@ -33,6 +33,7 @@ backend/data/
 frontend/data/
 backend-data/
 frontend-data/
+subrelay/data/
 
 # Editor / OS
 .DS_Store

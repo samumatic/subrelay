@@ -11,7 +11,4 @@ services:
     ports:
       - "5173:5173"
     volumes:
-      - subrelay-data:/app/data
-
-volumes:
-  subrelay-data:
+      - ./subrelay/data:/app/data
