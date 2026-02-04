@@ -4,6 +4,7 @@ services:
       context: .
       dockerfile: Dockerfile
       target: runtime
+    env_file: .env
     environment:
       BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
       BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:5173}

@@ -20,11 +20,23 @@ services:
       - ./subrelay/data:/app/data
 ```
 
-2. Start:
+2. Create `.env`:
+
+```env
+BETTER_AUTH_SECRET=replace-with-a-secure-secret
+BETTER_AUTH_URL=http://localhost:5173
+```
+
+3. Start:
 
 ```bash
 docker compose up -d
 ```
+Tip: generate `BETTER_AUTH_SECRET` with:
 
-3. Open:
+```bash
+openssl rand -base64 32
+```
+
+4. Open:
 - App: `http://localhost:5173`
