@@ -1,8 +1,10 @@
 import { APIError, betterAuth } from 'better-auth';
 import { getMigrations } from 'better-auth/db';
+import { genericOAuth } from 'better-auth/plugins';
 import { sveltekitCookies } from 'better-auth/svelte-kit';
 import { getRequestEvent } from '$app/server';
 import { env as privateEnv } from '$env/dynamic/private';
+import { buildOidcProviderConfig } from '$lib/admin-settings.server';
 
 const database = await createDatabase('data/auth.sqlite');
 
@@ -48,9 +50,25 @@ export async function isSetupRequired() {
   return (await getUserCount()) === 0;
 }
 
+const oidcProvider = await buildOidcProviderConfig();
+
+const plugins = [sveltekitCookies(getRequestEvent)];
+if (oidcProvider) {
+  plugins.unshift(
+    genericOAuth({
+      config: [oidcProvider]
+    })
+  );
+}
+
 const authConfig = {
   appName: 'SubRelay',
   baseURL: privateEnv.BETTER_AUTH_URL || privateEnv.BETTER_AUTH_BASE_URL,
+  account: {
+    accountLinking: {
+      enabled: true
+    }
+  },
   database,
   databaseHooks: {
     user: {
@@ -71,7 +89,7 @@ const authConfig = {
   emailAndPassword: {
     enabled: true
   },
-  plugins: [sveltekitCookies(getRequestEvent)]
+  plugins
 };
 
 let migrationsPromise: Promise<void> | null = null;

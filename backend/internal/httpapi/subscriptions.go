@@ -1,0 +1,208 @@
+package httpapi
+
+import (
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/samumatic/subrelay/backend/internal/model"
+)
+
+type subscriptionPayload struct {
+	Title     string `json:"title"`
+	ChannelID string `json:"channelId"`
+	Source    string `json:"source"`
+}
+
+func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
+	switch r.Method {
+	case http.MethodGet:
+		s.listSubscriptions(w, r)
+	case http.MethodPost:
+		s.createSubscription(w, r)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) handleSubscriptionByID(w http.ResponseWriter, r *http.Request) {
+	id := strings.TrimPrefix(r.URL.Path, "/api/subscriptions/")
+	if id == "" || strings.Contains(id, "/") {
+		http.NotFound(w, r)
+		return
+	}
+
+	switch r.Method {
+	case http.MethodPatch:
+		s.updateSubscription(w, r, id)
+	case http.MethodDelete:
+		s.deleteSubscription(w, r, id)
+	default:
+		w.WriteHeader(http.StatusMethodNotAllowed)
+	}
+}
+
+func (s *Server) listSubscriptions(w http.ResponseWriter, r *http.Request) {
+	subscriptions, err := s.store.ListSubscriptions(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load subscriptions"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"subscriptions": subscriptions})
+}
+
+func (s *Server) createSubscription(w http.ResponseWriter, r *http.Request) {
+	var payload subscriptionPayload
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+		return
+	}
+
+	channelID := strings.TrimSpace(payload.ChannelID)
+	if channelID == "" {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "channelId is required"})
+		return
+	}
+
+	title := strings.TrimSpace(payload.Title)
+	if title == "" {
+		title = channelID
+	}
+
+	subscriptions, err := s.store.ListSubscriptions(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load subscriptions"})
+		return
+	}
+
+	for _, sub := range subscriptions {
+		if strings.EqualFold(sub.ChannelID, channelID) {
+			writeJSON(w, http.StatusConflict, map[string]string{"error": "subscription already exists"})
+			return
+		}
+	}
+
+	subscription := model.Subscription{
+		ID:        newSubscriptionID(),
+		Title:     title,
+		ChannelID: channelID,
+		Source:    normalizeSource(payload.Source),
+		UpdatedAt: time.Now().UTC(),
+	}
+
+	subscriptions = append(subscriptions, subscription)
+	if err := s.store.SaveSubscriptions(r.Context(), subscriptions); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save subscriptions"})
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, map[string]any{"subscription": subscription})
+}
+
+func (s *Server) updateSubscription(w http.ResponseWriter, r *http.Request, id string) {
+	var payload subscriptionPayload
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+		return
+	}
+
+	subscriptions, err := s.store.ListSubscriptions(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load subscriptions"})
+		return
+	}
+
+	updated := false
+	channelID := strings.TrimSpace(payload.ChannelID)
+	if channelID != "" {
+		for _, sub := range subscriptions {
+			if sub.ID != id && strings.EqualFold(sub.ChannelID, channelID) {
+				writeJSON(w, http.StatusConflict, map[string]string{"error": "subscription already exists"})
+				return
+			}
+		}
+	}
+	for idx, sub := range subscriptions {
+		if sub.ID != id {
+			continue
+		}
+
+		if strings.TrimSpace(payload.Title) != "" {
+			sub.Title = strings.TrimSpace(payload.Title)
+		}
+		if channelID != "" {
+			sub.ChannelID = channelID
+		}
+		if strings.TrimSpace(payload.Source) != "" {
+			sub.Source = normalizeSource(payload.Source)
+		}
+		sub.UpdatedAt = time.Now().UTC()
+
+		subscriptions[idx] = sub
+		updated = true
+		break
+	}
+
+	if !updated {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "subscription not found"})
+		return
+	}
+
+	if err := s.store.SaveSubscriptions(r.Context(), subscriptions); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save subscriptions"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{"subscriptionId": id})
+}
+
+func (s *Server) deleteSubscription(w http.ResponseWriter, r *http.Request, id string) {
+	subscriptions, err := s.store.ListSubscriptions(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load subscriptions"})
+		return
+	}
+
+	next := make([]model.Subscription, 0, len(subscriptions))
+	found := false
+	for _, sub := range subscriptions {
+		if sub.ID == id {
+			found = true
+			continue
+		}
+		next = append(next, sub)
+	}
+
+	if !found {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "subscription not found"})
+		return
+	}
+
+	if err := s.store.SaveSubscriptions(r.Context(), next); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save subscriptions"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
+}
+
+func normalizeSource(value string) string {
+	source := strings.TrimSpace(value)
+	if source == "" {
+		return "manual"
+	}
+	return source
+}
+
+func newSubscriptionID() string {
+	random := make([]byte, 4)
+	if _, err := rand.Read(random); err != nil {
+		return fmt.Sprintf("sub_%s", time.Now().UTC().Format("20060102T150405"))
+	}
+	return fmt.Sprintf("sub_%s_%s", time.Now().UTC().Format("20060102T150405"), hex.EncodeToString(random))
+}

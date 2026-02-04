@@ -1,5 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 import { isSetupRequired } from '$lib/auth';
+import { getOidcDisplay } from '$lib/admin-settings.server';
 
 export const load = async ({ locals, url }) => {
   if (await isSetupRequired()) {
@@ -11,4 +12,8 @@ export const load = async ({ locals, url }) => {
     const next = url.searchParams.get('redirect') || '/';
     throw redirect(303, next);
   }
+
+  const oidc = await getOidcDisplay();
+
+  return { oidc };
 };

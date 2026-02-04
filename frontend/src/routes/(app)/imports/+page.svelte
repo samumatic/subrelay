@@ -32,7 +32,7 @@
       <div class="list-item">
         <div class="list-item__meta">
           <strong>Backup file</strong>
-          <small>Import the exported `.json` from NewPipe.</small>
+          <small>Import the exported `.zip` database backup from NewPipe.</small>
         </div>
         <span class="badge">Pending</span>
       </div>

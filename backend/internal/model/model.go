@@ -3,23 +3,44 @@ package model
 import "time"
 
 type Connector struct {
-  ID           string   `json:"id"`
-  Name         string   `json:"name"`
-  Category     string   `json:"category"`
-  Capabilities []string `json:"capabilities"`
-  Status       string   `json:"status"`
+	ID           string   `json:"id"`
+	Name         string   `json:"name"`
+	Category     string   `json:"category"`
+	Capabilities []string `json:"capabilities"`
+	Status       string   `json:"status"`
 }
 
 type Subscription struct {
-  ID        string    `json:"id"`
-  Title     string    `json:"title"`
-  ChannelID string    `json:"channelId"`
-  Source    string    `json:"source"`
-  UpdatedAt time.Time `json:"updatedAt"`
+	ID        string    `json:"id"`
+	Title     string    `json:"title"`
+	ChannelID string    `json:"channelId"`
+	Source    string    `json:"source"`
+	UpdatedAt time.Time `json:"updatedAt"`
 }
 
 type SyncPreview struct {
-  Additions int `json:"additions"`
-  Updates   int `json:"updates"`
-  Removals  int `json:"removals"`
+	Additions int `json:"additions"`
+	Updates   int `json:"updates"`
+	Removals  int `json:"removals"`
+}
+
+type AppSettings struct {
+	BaseURL                string `json:"baseUrl"`
+	Timezone               string `json:"timezone"`
+	SyncIntervalMinutes    int    `json:"syncIntervalMinutes"`
+	ImportRetentionDays    int    `json:"importRetentionDays"`
+	AutoMergeImports       bool   `json:"autoMergeImports"`
+	EnableCompanionUploads bool   `json:"enableCompanionUploads"`
+	EnableYouTubeImport    bool   `json:"enableYouTubeImport"`
+	InvidiousInstance      string `json:"invidiousInstance"`
+	TubeShelfEndpoint      string `json:"tubeShelfEndpoint"`
+	Notes                  string `json:"notes"`
+	OidcEnabled            bool   `json:"oidcEnabled"`
+	OidcProviderId         string `json:"oidcProviderId"`
+	OidcProviderName       string `json:"oidcProviderName"`
+	OidcDiscoveryUrl       string `json:"oidcDiscoveryUrl"`
+	OidcClientId           string `json:"oidcClientId"`
+	OidcClientSecret       string `json:"oidcClientSecret"`
+	OidcScopes             string `json:"oidcScopes"`
+	OidcPkce               bool   `json:"oidcPkce"`
 }

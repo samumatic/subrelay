@@ -27,3 +27,9 @@ node_modules/
 *.db-journal
 *.sqlite
 *.sqlite3
+
+# Local samples
+sample/
+
+# Backend data
+backend/data/
