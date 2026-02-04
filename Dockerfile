@@ -56,7 +56,7 @@ LABEL org.opencontainers.image.title="subrelay" \
   org.opencontainers.image.version="${VERSION}" \
   org.opencontainers.image.revision="${VCS_REF}" \
   org.opencontainers.image.created="${BUILD_DATE}" \
-  org.opencontainers.image.licenses="NOASSERTION"
+  org.opencontainers.image.licenses="AGPL-3.0-only"
 
 COPY --from=backend-build /out/subrelay-api ./subrelay-api
 COPY --from=frontend-build /app/frontend ./frontend

@@ -45,4 +45,6 @@ jobs:
             VERSION=${{ github.event.inputs.tag }}
             VCS_REF=${{ github.sha }}
             BUILD_DATE=${{ steps.meta.outputs.build_date }}
+          labels: |
+            org.opencontainers.image.licenses=AGPL-3.0-only
           provenance: false
