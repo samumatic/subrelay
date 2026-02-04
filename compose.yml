@@ -6,8 +6,8 @@ services:
       target: runtime
     env_file: .env
     environment:
-      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
-      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:5173}
+      AUTH_SECRET: ${AUTH_SECRET}
+      APP_URL: ${APP_URL:-http://localhost:5173}
     ports:
       - "5173:5173"
     volumes:

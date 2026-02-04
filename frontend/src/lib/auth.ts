@@ -67,14 +67,13 @@ if (oidcProvider) {
 }
 
 const authSecret =
-  privateEnv.BETTER_AUTH_SECRET ||
   privateEnv.AUTH_SECRET ||
   (building ? 'subrelay-build-secret-change-me' : undefined);
 
 const authConfig = {
   appName: 'SubRelay',
   secret: authSecret,
-  baseURL: privateEnv.BETTER_AUTH_URL || privateEnv.BETTER_AUTH_BASE_URL,
+  baseURL: privateEnv.APP_URL,
   account: {
     accountLinking: {
       enabled: true
