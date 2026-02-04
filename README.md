@@ -12,15 +12,14 @@ services:
     environment:
       BETTER_AUTH_SECRET: replace-with-a-secure-secret
       BETTER_AUTH_URL: http://localhost:5173
-      PUBLIC_API_BASE_URL: http://localhost:8080
-      SUBRELAY_DATA_DIR: /app/data
     ports:
       - "5173:5173"
-      - "8080:8080"
     volumes:
-      - ./subrelay-data:/app/data
-      - ./subrelay-frontend-data:/app/frontend/data
+      - subrelay-data:/app/data
     restart: unless-stopped
+
+volumes:
+  subrelay-data:
 ```
 
 2. Start:
@@ -31,4 +30,5 @@ docker compose up -d
 
 3. Open:
 - App: `http://localhost:5173`
-- API: `http://localhost:8080`
+
+The backend API stays internal by default (not published as a host port).

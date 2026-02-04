@@ -6,7 +6,7 @@
   let message = '';
   let details = null;
 
-  const apiBase = publicEnv.PUBLIC_API_BASE_URL || 'http://localhost:8080';
+  const apiBase = publicEnv.PUBLIC_API_BASE_URL || '/relay';
 
   const handlePick = (event) => {
     const selected = event.currentTarget.files?.[0];

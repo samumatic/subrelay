@@ -4,7 +4,7 @@
   import { browser } from '$app/environment';
   import { authClient } from '$lib/auth-client';
 
-  const apiBase = publicEnv.PUBLIC_API_BASE_URL || 'http://localhost:8080';
+  const apiBase = publicEnv.PUBLIC_API_BASE_URL || '/relay';
 
   const defaults = {
     baseUrl: '',

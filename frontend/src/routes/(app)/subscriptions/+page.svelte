@@ -2,7 +2,7 @@
   import { env as publicEnv } from '$env/dynamic/public';
   import { onMount } from 'svelte';
 
-  const apiBase = publicEnv.PUBLIC_API_BASE_URL || 'http://localhost:8080';
+  const apiBase = publicEnv.PUBLIC_API_BASE_URL || '/relay';
 
   let subscriptions = [];
   let loading = true;

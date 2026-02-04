@@ -3,13 +3,14 @@ import { getMigrations } from 'better-auth/db';
 import { genericOAuth } from 'better-auth/plugins';
 import { sveltekitCookies } from 'better-auth/svelte-kit';
 import { mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 import { building } from '$app/environment';
 import { getRequestEvent } from '$app/server';
 import { env as privateEnv } from '$env/dynamic/private';
 import { buildOidcProviderConfig } from '$lib/admin-settings.server';
 
-const database = await createDatabase('data/auth.sqlite');
+const dataDir = privateEnv.SUBRELAY_DATA_DIR || 'data';
+const database = await createDatabase(join(dataDir, 'auth.sqlite'));
 
 async function createDatabase(path: string) {
   await mkdir(dirname(path), { recursive: true });

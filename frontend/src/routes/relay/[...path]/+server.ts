@@ -1,0 +1,51 @@
+import type { RequestHandler } from './$types';
+import { env as privateEnv } from '$env/dynamic/private';
+
+const defaultApiBase = 'http://127.0.0.1:8080';
+
+function buildUpstreamUrl(path: string, search: string) {
+  const apiBase = (privateEnv.API_BASE_URL || defaultApiBase).replace(/\/+$/, '');
+  const cleanPath = path.replace(/^\/+/, '');
+  return `${apiBase}/${cleanPath}${search}`;
+}
+
+async function proxy(request: Request, path: string, search: string) {
+  const headers = new Headers(request.headers);
+  headers.delete('host');
+  headers.delete('connection');
+
+  const init: RequestInit & { duplex?: 'half' } = {
+    method: request.method,
+    headers,
+    redirect: 'manual'
+  };
+
+  if (request.method !== 'GET' && request.method !== 'HEAD') {
+    init.body = request.body;
+    init.duplex = 'half';
+  }
+
+  const upstream = await fetch(buildUpstreamUrl(path, search), init);
+  const responseHeaders = new Headers(upstream.headers);
+  responseHeaders.delete('connection');
+  responseHeaders.delete('transfer-encoding');
+
+  return new Response(upstream.body, {
+    status: upstream.status,
+    statusText: upstream.statusText,
+    headers: responseHeaders
+  });
+}
+
+const handler: RequestHandler = async ({ request, params, url }) => {
+  const path = params.path || '';
+  return proxy(request, path, url.search);
+};
+
+export const GET = handler;
+export const HEAD = handler;
+export const POST = handler;
+export const PUT = handler;
+export const PATCH = handler;
+export const DELETE = handler;
+export const OPTIONS = handler;

@@ -49,7 +49,11 @@ COPY --from=backend-build /out/subrelay-api ./subrelay-api
 COPY --from=frontend-build /app/frontend ./frontend
 COPY docker/runtime-entrypoint.sh ./runtime-entrypoint.sh
 
-RUN chmod +x ./runtime-entrypoint.sh
+RUN mkdir -p /app/data \
+  && chown -R bun:bun /app \
+  && chmod +x ./runtime-entrypoint.sh
 
-EXPOSE 8080 5173
+ENV SUBRELAY_DATA_DIR=/app/data
+USER bun
+EXPOSE 5173
 CMD ["./runtime-entrypoint.sh"]
