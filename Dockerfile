@@ -22,7 +22,7 @@ EXPOSE 8080
 ENV PORT=8080
 CMD ["./subrelay-api"]
 
-FROM oven/bun:1.1.45 AS frontend-build
+FROM oven/bun:1.3.8 AS frontend-build
 WORKDIR /app
 
 COPY frontend/package.json frontend/bun.lock ./frontend/
@@ -32,7 +32,7 @@ COPY frontend ./frontend
 WORKDIR /app/frontend
 RUN bun run build
 
-FROM oven/bun:1.1.45 AS frontend
+FROM oven/bun:1.3.8 AS frontend
 WORKDIR /app/frontend
 
 ENV NODE_ENV=production
@@ -42,7 +42,7 @@ COPY --from=frontend-build /app/frontend ./
 
 CMD ["bun", "run", "preview", "--host", "0.0.0.0", "--port", "5173"]
 
-FROM oven/bun:1.1.45 AS runtime
+FROM oven/bun:1.3.8 AS runtime
 WORKDIR /app
 
 COPY --from=backend-build /out/subrelay-api ./subrelay-api
