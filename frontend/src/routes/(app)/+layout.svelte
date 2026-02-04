@@ -12,6 +12,7 @@
 
   const navItems = [
     { href: '/', label: 'Dashboard', badge: 'Core' },
+    { href: '/account', label: 'Account', badge: 'Profile' },
     { href: '/subscriptions', label: 'Subscriptions', badge: 'Truth' },
     { href: '/connectors', label: 'Connectors', badge: 'Sync' },
     { href: '/imports', label: 'Imports', badge: 'Ingest' },

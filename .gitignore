@@ -1,38 +1,40 @@
-# Node
-node_modules/
-.svelte-kit/
-/build/
-/dist/
-frontend/.svelte-kit/
-frontend/build/
-frontend/dist/
+# JavaScript / Svelte
+**/node_modules/
+**/.svelte-kit/
+**/build/
+**/dist/
+*.log
 
 # Go
-/bin/
+bin/
 *.exe
 *.dll
 *.so
 *.dylib
 *.test
 *.out
+.gocache/
+.gomodcache/
 
-# Editors
-.DS_Store
-.idea/
-.vscode/
-
-# Env
+# Environment files (keep examples)
 .env
-.env.local
+.env.*
+!.env.example
 
-# SQLite
+# SQLite / local DB artifacts
 *.db
 *.db-journal
 *.sqlite
 *.sqlite3
 
-# Local samples
+# Local app data and samples
 sample/
-
-# Backend data
 backend/data/
+frontend/data/
+backend-data/
+frontend-data/
+
+# Editor / OS
+.DS_Store
+.idea/
+.vscode/

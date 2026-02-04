@@ -41,3 +41,12 @@ EXPOSE 5173
 COPY --from=frontend-build /app/frontend ./
 
 CMD ["bun", "run", "preview", "--host", "0.0.0.0", "--port", "5173"]
+
+FROM oven/bun:1.1.45 AS runtime
+WORKDIR /app
+
+COPY --from=backend-build /out/subrelay-api ./subrelay-api
+COPY --from=frontend-build /app/frontend ./frontend
+
+EXPOSE 8080 5173
+CMD ["bun", "--cwd", "/app/frontend", "run", "preview", "--host", "0.0.0.0", "--port", "5173"]

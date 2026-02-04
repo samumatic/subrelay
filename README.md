@@ -1,44 +1,48 @@
 # SubRelay — Keep all your subscriptions in sync across frontends
 
-SubRelay is a synchronization platform that keeps subscriptions aligned across FreeTube, NewPipe, Invidious, TubeShelf, and YouTube imports.
+SubRelay is a sync platform for FreeTube, NewPipe, Invidious, TubeShelf, and YouTube imports.
 
-## Vision
-- Normalize subscription sources into a single canonical list.
-- Keep devices and frontends in sync with conflict-safe rules.
-- Make adding new connectors predictable and auditable.
+## Quickstart (User, GHCR image)
+1. Create a folder and copy `docker-compose.quickstart.yml` there as `docker-compose.yml`.
+2. Create `.env`:
+
+```env
+SUBRELAY_TAG=latest
+BETTER_AUTH_SECRET=replace-with-a-secure-secret
+BETTER_AUTH_URL=http://localhost:5173
+PUBLIC_API_BASE_URL=http://localhost:8080
+```
+
+3. Start SubRelay:
+
+```bash
+docker compose up -d
+```
+
+4. Open:
+- Frontend: `http://localhost:5173`
+- Backend API: `http://localhost:8080`
+
+## Local Testing (Build Compose)
+This repo’s root `docker-compose.yml` is for local testing/development and builds images from source.
+
+```bash
+cp .env.example .env
+docker compose up --build
+```
+
+## Local Dev (Bun + Go)
+- Install: `bun run install:all`
+- Frontend: `bun run dev:frontend`
+- Backend: `bun run dev:backend`
+- Both: `bun run dev`
 
 ## Stack
 - Frontend: SvelteKit (Svelte 5)
 - Backend: Go
 - Auth: Better Auth
-- Storage: SQLite (auth + planned sync data)
+- Storage: SQLite
 
 ## Project Layout
-- `frontend/` SvelteKit app and UI
-- `backend/` Go API server
-
-## Run (Bun)
-- Install deps: `bun run install:all`
-- Frontend only: `bun run dev:frontend`
-- Backend only: `bun run dev:backend`
-- Both together: `bun run dev`
-
-## Run (Docker Compose, rootless containers)
-- Copy `.env.example` to `.env` and set `BETTER_AUTH_SECRET`.
-- Start everything: `docker compose up --build`
-- Frontend: `http://localhost:5173`
-- Backend: `http://localhost:8080`
-- The compose file runs containers as your host UID/GID. If needed, add `UID` and `GID` to `.env`.
-## Environment
-Create `.env` in the repo root:
-```
-BETTER_AUTH_SECRET=replace-with-a-secure-secret
-BETTER_AUTH_URL=http://localhost:5173
-API_BASE_URL=http://backend:8080
-PUBLIC_API_BASE_URL=http://localhost:8080
-```
-
-Note: The SvelteKit app reads env vars from `frontend/.env` when running locally. If `BETTER_AUTH_URL` is still reported missing, copy the same values into `frontend/.env`.
-
-## Status
-App shell + Better Auth login + backend API stubs.
+- `frontend/` SvelteKit UI + auth + companion upload UI
+- `backend/` Go API and import/sync endpoints

@@ -1,0 +1,28 @@
+services:
+  backend:
+    image: ghcr.io/samumatic/subrelay:${SUBRELAY_TAG:-latest}
+    command: ["/app/subrelay-api"]
+    environment:
+      PORT: "8080"
+      SUBRELAY_DATA_DIR: /app/data
+    ports:
+      - "8080:8080"
+    volumes:
+      - ./backend-data:/app/data
+    restart: unless-stopped
+
+  frontend:
+    image: ghcr.io/samumatic/subrelay:${SUBRELAY_TAG:-latest}
+    command: ["bun", "--cwd", "/app/frontend", "run", "preview", "--host", "0.0.0.0", "--port", "5173"]
+    environment:
+      BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET}
+      BETTER_AUTH_URL: ${BETTER_AUTH_URL:-http://localhost:5173}
+      API_BASE_URL: http://backend:8080
+      PUBLIC_API_BASE_URL: ${PUBLIC_API_BASE_URL:-http://localhost:8080}
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+    volumes:
+      - ./frontend-data:/app/frontend/data
+    restart: unless-stopped

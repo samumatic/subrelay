@@ -7,11 +7,11 @@ services:
     environment:
       PORT: "8080"
       SUBRELAY_DATA_DIR: /app/data
-    user: "${UID:-1000}:${GID:-1000}"
     ports:
       - "8080:8080"
     volumes:
       - ./backend/data:/app/data
+    user: "${UID:-1000}:${GID:-1000}"
     security_opt:
       - no-new-privileges:true
     cap_drop:
