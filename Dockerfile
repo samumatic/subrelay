@@ -47,6 +47,9 @@ WORKDIR /app
 
 COPY --from=backend-build /out/subrelay-api ./subrelay-api
 COPY --from=frontend-build /app/frontend ./frontend
+COPY docker/runtime-entrypoint.sh ./runtime-entrypoint.sh
+
+RUN chmod +x ./runtime-entrypoint.sh
 
 EXPOSE 8080 5173
-CMD ["bun", "--cwd", "/app/frontend", "run", "preview", "--host", "0.0.0.0", "--port", "5173"]
+CMD ["./runtime-entrypoint.sh"]
