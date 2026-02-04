@@ -1,0 +1,44 @@
+FROM golang:1.22-alpine AS backend-build
+WORKDIR /src
+
+COPY backend/go.mod backend/go.sum ./
+RUN go mod download
+
+COPY backend/cmd ./cmd
+COPY backend/internal ./internal
+
+RUN go build -o /out/subrelay-api ./cmd/server
+
+FROM alpine:3.20 AS backend
+WORKDIR /app
+
+RUN addgroup -S app && adduser -S -G app -u 10001 app
+
+COPY --from=backend-build /out/subrelay-api ./subrelay-api
+
+USER 10001:10001
+EXPOSE 8080
+
+ENV PORT=8080
+CMD ["./subrelay-api"]
+
+FROM oven/bun:1.1.45 AS frontend-build
+WORKDIR /app
+
+COPY package.json bun.lock ./
+COPY frontend/package.json frontend/bun.lock ./frontend/
+RUN bun install
+
+COPY frontend ./frontend
+WORKDIR /app/frontend
+RUN bun run build
+
+FROM oven/bun:1.1.45 AS frontend
+WORKDIR /app/frontend
+
+ENV NODE_ENV=production
+EXPOSE 5173
+
+COPY --from=frontend-build /app/frontend ./
+
+CMD ["bun", "run", "preview", "--host", "0.0.0.0", "--port", "5173"]
