@@ -25,9 +25,8 @@ CMD ["./subrelay-api"]
 FROM oven/bun:1.1.45 AS frontend-build
 WORKDIR /app
 
-COPY package.json bun.lock ./
 COPY frontend/package.json frontend/bun.lock ./frontend/
-RUN bun install
+RUN bun install --cwd /app/frontend
 
 COPY frontend ./frontend
 WORKDIR /app/frontend
