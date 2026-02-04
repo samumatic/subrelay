@@ -11,8 +11,8 @@ if ! touch /app/data/.subrelay-write-test 2>/dev/null; then
 fi
 rm -f /app/data/.subrelay-write-test
 
-if [ ! -d /app/frontend/.svelte-kit/output/server ]; then
-  echo "subrelay startup error: frontend build output missing at /app/frontend/.svelte-kit/output/server" >&2
+if [ ! -f /app/frontend/build/index.js ]; then
+  echo "subrelay startup error: frontend build output missing at /app/frontend/build/index.js" >&2
   exit 1
 fi
 
@@ -26,4 +26,4 @@ cleanup() {
 trap cleanup INT TERM EXIT
 
 cd /app/frontend
-exec bun run preview --host 0.0.0.0 --port "$WEB_PORT"
+exec PORT="$WEB_PORT" HOST="0.0.0.0" bun ./build
