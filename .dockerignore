@@ -1,0 +1,12 @@
+**/.git
+**/.DS_Store
+**/node_modules
+**/.svelte-kit
+**/dist
+**/build
+**/.env
+**/*.log
+**/*.sqlite
+**/*.sqlite3
+**/*.db
+**/data

@@ -1,0 +1,98 @@
+<script>
+  import { authClient } from '$lib/auth-client';
+  import { goto } from '$app/navigation';
+
+  export let data;
+
+  let name = '';
+  let email = '';
+  let password = '';
+  let confirmPassword = '';
+  let error = '';
+  let loading = false;
+
+  const redirectTo = data?.redirectTo || '/';
+
+  const handleSetup = async () => {
+    error = '';
+
+    if (!name || !email || !password) {
+      error = 'Please fill in all fields.';
+      return;
+    }
+
+    if (password !== confirmPassword) {
+      error = 'Passwords do not match.';
+      return;
+    }
+
+    loading = true;
+
+    const { error: signUpError } = await authClient.signUp.email(
+      {
+        name,
+        email,
+        password,
+        callbackURL: redirectTo
+      },
+      {
+        onSuccess: () => {
+          goto(redirectTo);
+        },
+        onError: (ctx) => {
+          error = ctx.error?.message || 'Admin setup failed.';
+        }
+      }
+    );
+
+    if (signUpError) {
+      error = signUpError.message || 'Admin setup failed.';
+    }
+
+    loading = false;
+  };
+</script>
+
+<div class="setup-overlay">
+  <div class="setup-card">
+    <div>
+      <span class="badge secondary">First-time setup</span>
+      <h1 style="margin-top: 12px;">Create the SubRelay admin</h1>
+      <p class="helper" style="margin-top: 8px;">
+        This account will own the relay configuration. Additional sign-ups are disabled.
+      </p>
+    </div>
+
+    {#if error}
+      <div class="notice">{error}</div>
+    {/if}
+
+    <div class="field">
+      <label for="name">Admin name</label>
+      <input id="name" type="text" bind:value={name} placeholder="Relay operator" autocomplete="name" />
+    </div>
+
+    <div class="field">
+      <label for="email">Admin email</label>
+      <input id="email" type="email" bind:value={email} placeholder="you@example.com" autocomplete="email" />
+    </div>
+
+    <div class="field">
+      <label for="password">Password</label>
+      <input id="password" type="password" bind:value={password} autocomplete="new-password" />
+    </div>
+
+    <div class="field">
+      <label for="confirm">Confirm password</label>
+      <input id="confirm" type="password" bind:value={confirmPassword} autocomplete="new-password" />
+    </div>
+
+    <button type="button" class="btn primary" on:click={handleSetup} disabled={loading}>
+      {loading ? 'Creating admin...' : 'Create admin account'}
+    </button>
+
+    <p class="helper">
+      You can change auth providers later, but the admin account remains unique.
+    </p>
+  </div>
+</div>

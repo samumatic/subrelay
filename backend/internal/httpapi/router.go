@@ -1,0 +1,85 @@
+package httpapi
+
+import (
+  "encoding/json"
+  "net/http"
+  "time"
+
+  "github.com/samumatic/subrelay/backend/internal/model"
+  "github.com/samumatic/subrelay/backend/internal/store"
+)
+
+type Server struct {
+  store store.Store
+}
+
+func NewServer(store store.Store) *Server {
+  return &Server{store: store}
+}
+
+func (s *Server) Routes() http.Handler {
+  mux := http.NewServeMux()
+
+  mux.HandleFunc("/", s.handleRoot)
+  mux.HandleFunc("/healthz", s.handleHealth)
+  mux.HandleFunc("/api/connectors", s.handleConnectors)
+  mux.HandleFunc("/api/sync/preview", s.handleSyncPreview)
+
+  return withCORS(mux)
+}
+
+func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {
+  if r.URL.Path != "/" {
+    http.NotFound(w, r)
+    return
+  }
+  writeJSON(w, http.StatusOK, map[string]string{
+    "service": "subrelay-api",
+    "status":  "online",
+  })
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
+  writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleConnectors(w http.ResponseWriter, _ *http.Request) {
+  connectors := []model.Connector{
+    {ID: "freetube", Name: "FreeTube", Category: "frontend", Capabilities: []string{"import", "export"}, Status: "planned"},
+    {ID: "invidious", Name: "Invidious", Category: "frontend", Capabilities: []string{"import", "export"}, Status: "planned"},
+    {ID: "newpipe", Name: "NewPipe", Category: "frontend", Capabilities: []string{"import", "export"}, Status: "planned"},
+    {ID: "tubeshelf", Name: "TubeShelf", Category: "frontend", Capabilities: []string{"import", "export"}, Status: "planned"},
+    {ID: "youtube", Name: "YouTube", Category: "import", Capabilities: []string{"import"}, Status: "planned"},
+  }
+
+  writeJSON(w, http.StatusOK, map[string]any{
+    "connectors": connectors,
+    "updatedAt": time.Now().UTC(),
+  })
+}
+
+func (s *Server) handleSyncPreview(w http.ResponseWriter, _ *http.Request) {
+  preview := model.SyncPreview{Additions: 0, Updates: 0, Removals: 0}
+  writeJSON(w, http.StatusOK, preview)
+}
+
+func writeJSON(w http.ResponseWriter, status int, payload any) {
+  w.Header().Set("Content-Type", "application/json")
+  w.WriteHeader(status)
+  _ = json.NewEncoder(w).Encode(payload)
+}
+
+func withCORS(next http.Handler) http.Handler {
+  return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+    w.Header().Set("Access-Control-Allow-Origin", "*")
+    w.Header().Set("Access-Control-Allow-Methods", "GET,POST,PUT,PATCH,DELETE,OPTIONS")
+    w.Header().Set("Access-Control-Allow-Headers", "Content-Type, Authorization")
+
+    if r.Method == http.MethodOptions {
+      w.WriteHeader(http.StatusNoContent)
+      return
+    }
+
+    next.ServeHTTP(w, r)
+  })
+}

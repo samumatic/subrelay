@@ -1,0 +1,29 @@
+# Node
+node_modules/
+.svelte-kit/
+/build/
+/dist/
+
+# Go
+/bin/
+*.exe
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Editors
+.DS_Store
+.idea/
+.vscode/
+
+# Env
+.env
+.env.local
+
+# SQLite
+*.db
+*.db-journal
+*.sqlite
+*.sqlite3

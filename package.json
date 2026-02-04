@@ -1,0 +1,15 @@
+{
+  "name": "subrelay",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "install:frontend": "bun install --cwd frontend",
+    "install:all": "bun install && bun install --cwd frontend",
+    "dev": "bunx concurrently -n web,api -c cyan,magenta \"cd frontend && bun run dev\" \"go -C backend run ./cmd/server\"",
+    "dev:frontend": "cd frontend && bun run dev",
+    "dev:backend": "go -C backend run ./cmd/server"
+  },
+  "devDependencies": {
+    "concurrently": "^9.0.0"
+  }
+}
