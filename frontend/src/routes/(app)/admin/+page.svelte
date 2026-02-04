@@ -35,6 +35,7 @@
   let users = [];
   let usersLoading = true;
   let userMessage = '';
+  let activeTab = 'general';
 
   const normalizePayload = (payload) => ({
     ...defaults,
@@ -223,150 +224,215 @@
   <div class={`notice ${status === 'success' ? 'notice--success' : ''}`}>{message}</div>
 {/if}
 
-<div class="grid-2">
-  <div class="card">
-    <span>Relay</span>
-    <h3>Core defaults</h3>
-    <div class="form-grid">
-      <label class="field">
-        Base URL
-        <input
-          type="url"
-          bind:value={settings.baseUrl}
-          placeholder="https://subrelay.example.com"
-        />
-        <small class="helper">Used for callback links and sync previews.</small>
-      </label>
-      <label class="field">
-        Timezone
-        <input type="text" bind:value={settings.timezone} placeholder="UTC" />
-        <small class="helper">Reporting and scheduled sync runs.</small>
-      </label>
-      <label class="field">
-        Sync interval (minutes)
-        <input
-          type="number"
-          min="5"
-          max="1440"
-          value={settings.syncIntervalMinutes}
-          on:input={(event) => (settings.syncIntervalMinutes = Number(event.currentTarget.value))}
-        />
-        <small class="helper">How often SubRelay checks for updates.</small>
-      </label>
-      <label class="field">
-        Import retention (days)
-        <input
-          type="number"
-          min="1"
-          max="365"
-          value={settings.importRetentionDays}
-          on:input={(event) => (settings.importRetentionDays = Number(event.currentTarget.value))}
-        />
-        <small class="helper">How long raw import files are kept.</small>
-      </label>
-    </div>
-  </div>
-
-  <div class="card">
-    <span>Imports</span>
-    <h3>Policy</h3>
-    <div class="form-grid">
-      <label class="toggle">
-        <div>
-          <strong>Auto-merge imports</strong>
-          <small>Apply incoming subscriptions immediately.</small>
-        </div>
-        <input type="checkbox" bind:checked={settings.autoMergeImports} />
-      </label>
-      <label class="toggle">
-        <div>
-          <strong>Enable companion uploads</strong>
-          <small>Allow mobile uploads from the companion view.</small>
-        </div>
-        <input type="checkbox" bind:checked={settings.enableCompanionUploads} />
-      </label>
-      <label class="toggle">
-        <div>
-          <strong>Enable YouTube import</strong>
-          <small>Allow Takeout/OPML imports from YouTube.</small>
-        </div>
-        <input type="checkbox" bind:checked={settings.enableYouTubeImport} />
-      </label>
-    </div>
-  </div>
+<div class="tabs">
+  <button
+    type="button"
+    class={`tab ${activeTab === 'general' ? 'tab--active' : ''}`}
+    on:click={() => (activeTab = 'general')}
+  >
+    General
+  </button>
+  <button
+    type="button"
+    class={`tab ${activeTab === 'oidc' ? 'tab--active' : ''}`}
+    on:click={() => (activeTab = 'oidc')}
+  >
+    OIDC
+  </button>
+  <button
+    type="button"
+    class={`tab ${activeTab === 'users' ? 'tab--active' : ''}`}
+    on:click={() => (activeTab = 'users')}
+  >
+    Users
+  </button>
 </div>
 
-<div class="grid-2">
-  <div class="card">
+{#if activeTab === 'general'}
+  <div class="grid-3 admin-grid">
+    <div class="card">
+      <span>Relay</span>
+      <h3>Core defaults</h3>
+      <div class="form-grid">
+        <label class="field">
+          Base URL
+          <input
+            type="url"
+            bind:value={settings.baseUrl}
+            placeholder="https://subrelay.example.com"
+          />
+          <small class="helper">Used for callback links and sync previews.</small>
+        </label>
+        <label class="field">
+          Timezone
+          <input type="text" bind:value={settings.timezone} placeholder="UTC" />
+          <small class="helper">Reporting and scheduled sync runs.</small>
+        </label>
+        <label class="field">
+          Sync interval (minutes)
+          <input
+            type="number"
+            min="5"
+            max="1440"
+            value={settings.syncIntervalMinutes}
+            on:input={(event) => (settings.syncIntervalMinutes = Number(event.currentTarget.value))}
+          />
+          <small class="helper">How often SubRelay checks for updates.</small>
+        </label>
+        <label class="field">
+          Import retention (days)
+          <input
+            type="number"
+            min="1"
+            max="365"
+            value={settings.importRetentionDays}
+            on:input={(event) => (settings.importRetentionDays = Number(event.currentTarget.value))}
+          />
+          <small class="helper">How long raw import files are kept.</small>
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <span>Imports</span>
+      <h3>Policy</h3>
+      <div class="form-grid">
+        <label class="toggle">
+          <div>
+            <strong>Auto-merge imports</strong>
+            <small>Apply incoming subscriptions immediately.</small>
+          </div>
+          <input type="checkbox" bind:checked={settings.autoMergeImports} />
+        </label>
+        <label class="toggle">
+          <div>
+            <strong>Enable companion uploads</strong>
+            <small>Allow mobile uploads from the companion view.</small>
+          </div>
+          <input type="checkbox" bind:checked={settings.enableCompanionUploads} />
+        </label>
+        <label class="toggle">
+          <div>
+            <strong>Enable YouTube import</strong>
+            <small>Allow Takeout/OPML imports from YouTube.</small>
+          </div>
+          <input type="checkbox" bind:checked={settings.enableYouTubeImport} />
+        </label>
+      </div>
+    </div>
+
+    <div class="card">
+      <span>Connectors</span>
+      <h3>Default endpoints</h3>
+      <div class="form-grid">
+        <label class="field">
+          Invidious instance
+          <input
+            type="url"
+            bind:value={settings.invidiousInstance}
+            placeholder="https://invidious.example"
+          />
+          <small class="helper">Preferred Invidious host for sync jobs.</small>
+        </label>
+        <label class="field">
+          TubeShelf endpoint
+          <input
+            type="url"
+            bind:value={settings.tubeShelfEndpoint}
+            placeholder="https://tubeshelf.example/api"
+          />
+          <small class="helper">Used for TubeShelf bidirectional sync.</small>
+        </label>
+      </div>
+    </div>
+  </div>
+
+  <div class="admin-grid">
+    <div class="card">
+      <span>Notes</span>
+      <h3>Admin handoff</h3>
+      <div class="form-grid">
+        <label class="field">
+          Change log / runbook
+          <textarea bind:value={settings.notes} placeholder="Write operational notes here."></textarea>
+          <small class="helper">Stored with the admin settings file.</small>
+        </label>
+      </div>
+    </div>
+  </div>
+{:else if activeTab === 'oidc'}
+  <div class="card admin-oidc-card">
     <span>OIDC</span>
     <h3>Single sign-on</h3>
-    <div class="form-grid">
-      <label class="toggle">
-        <div>
-          <strong>Enable OIDC sign-in</strong>
-          <small>Allow the admin to log in via an external identity provider.</small>
+    <div class="admin-oidc-body">
+      <div class="form-grid">
+        <label class="toggle">
+          <div>
+            <strong>Enable OIDC sign-in</strong>
+            <small>Allow the admin to log in via an external identity provider.</small>
+          </div>
+          <input type="checkbox" bind:checked={settings.oidcEnabled} />
+        </label>
+        <label class="field">
+          Provider ID
+          <input
+            type="text"
+            bind:value={settings.oidcProviderId}
+            placeholder="oidc"
+          />
+          <small class="helper">Used in callback URLs. Letters, numbers, dashes only.</small>
+        </label>
+        <label class="field">
+          Provider name
+          <input type="text" bind:value={settings.oidcProviderName} placeholder="OIDC" />
+          <small class="helper">Shown on the login button.</small>
+        </label>
+        <label class="field">
+          Discovery URL
+          <input
+            type="url"
+            bind:value={settings.oidcDiscoveryUrl}
+            placeholder="https://idp.example/.well-known/openid-configuration"
+          />
+          <small class="helper">Paste the provider’s OpenID configuration URL.</small>
+        </label>
+        <label class="field">
+          Client ID
+          <input type="text" bind:value={settings.oidcClientId} placeholder="client-id" />
+        </label>
+        <label class="field">
+          Client secret
+          <input type="password" bind:value={settings.oidcClientSecret} placeholder="••••••••" />
+        </label>
+        <label class="field">
+          Scopes
+          <input
+            type="text"
+            bind:value={settings.oidcScopes}
+            placeholder="openid email profile"
+          />
+          <small class="helper">Space or comma separated.</small>
+        </label>
+        <label class="toggle">
+          <div>
+            <strong>Use PKCE</strong>
+            <small>Recommended for most OIDC providers.</small>
+          </div>
+          <input type="checkbox" bind:checked={settings.oidcPkce} />
+        </label>
+      </div>
+      <div class="list">
+        <div class="list-item">
+          <div class="list-item__meta">
+            <strong>Callback URL</strong>
+            <small>
+              {callbackUrl
+                ? callbackUrl
+                : 'Set the Base URL above to see the callback URL.'}
+            </small>
+          </div>
+          <span class="badge secondary">OIDC</span>
         </div>
-        <input type="checkbox" bind:checked={settings.oidcEnabled} />
-      </label>
-      <label class="field">
-        Provider ID
-        <input
-          type="text"
-          bind:value={settings.oidcProviderId}
-          placeholder="oidc"
-        />
-        <small class="helper">Used in callback URLs. Letters, numbers, dashes only.</small>
-      </label>
-      <label class="field">
-        Provider name
-        <input type="text" bind:value={settings.oidcProviderName} placeholder="OIDC" />
-        <small class="helper">Shown on the login button.</small>
-      </label>
-      <label class="field">
-        Discovery URL
-        <input
-          type="url"
-          bind:value={settings.oidcDiscoveryUrl}
-          placeholder="https://idp.example/.well-known/openid-configuration"
-        />
-        <small class="helper">Paste the provider’s OpenID configuration URL.</small>
-      </label>
-      <label class="field">
-        Client ID
-        <input type="text" bind:value={settings.oidcClientId} placeholder="client-id" />
-      </label>
-      <label class="field">
-        Client secret
-        <input type="password" bind:value={settings.oidcClientSecret} placeholder="••••••••" />
-      </label>
-      <label class="field">
-        Scopes
-        <input
-          type="text"
-          bind:value={settings.oidcScopes}
-          placeholder="openid email profile"
-        />
-        <small class="helper">Space or comma separated.</small>
-      </label>
-      <label class="toggle">
-        <div>
-          <strong>Use PKCE</strong>
-          <small>Recommended for most OIDC providers.</small>
-        </div>
-        <input type="checkbox" bind:checked={settings.oidcPkce} />
-      </label>
-    </div>
-    <div class="list">
-      <div class="list-item">
-        <div class="list-item__meta">
-          <strong>Callback URL</strong>
-          <small>
-            {callbackUrl
-              ? callbackUrl
-              : 'Set the Base URL above to see the callback URL.'}
-          </small>
-        </div>
-        <span class="badge secondary">OIDC</span>
       </div>
     </div>
     <button
@@ -378,110 +444,75 @@
       {oidcLinking ? 'Linking…' : 'Link admin account'}
     </button>
   </div>
+{:else}
+  <div class="card admin-users-card">
+    <span>Users</span>
+    <h3>User management</h3>
+    <p class="helper">Manage the admin account and linked identity providers.</p>
 
-  <div class="card">
-    <span>Connectors</span>
-    <h3>Default endpoints</h3>
-    <div class="form-grid">
-      <label class="field">
-        Invidious instance
-        <input
-          type="url"
-          bind:value={settings.invidiousInstance}
-          placeholder="https://invidious.example"
-        />
-        <small class="helper">Preferred Invidious host for sync jobs.</small>
-      </label>
-      <label class="field">
-        TubeShelf endpoint
-        <input
-          type="url"
-          bind:value={settings.tubeShelfEndpoint}
-          placeholder="https://tubeshelf.example/api"
-        />
-        <small class="helper">Used for TubeShelf bidirectional sync.</small>
-      </label>
-    </div>
-  </div>
+    {#if userMessage}
+      <div class="notice">{userMessage}</div>
+    {/if}
 
-  <div class="card">
-    <span>Notes</span>
-    <h3>Admin handoff</h3>
-    <div class="form-grid">
-      <label class="field">
-        Change log / runbook
-        <textarea bind:value={settings.notes} placeholder="Write operational notes here."></textarea>
-        <small class="helper">Stored with the admin settings file.</small>
-      </label>
-    </div>
-  </div>
-</div>
-
-<div class="card">
-  <span>Users</span>
-  <h3>User management</h3>
-  <p class="helper">Manage the admin account and linked identity providers.</p>
-
-  {#if userMessage}
-    <div class="notice">{userMessage}</div>
-  {/if}
-
-  {#if usersLoading}
-    <div class="list">
-      <div class="list-item">
-        <div class="list-item__meta">
-          <strong>Loading users…</strong>
-          <small>Fetching accounts and sessions.</small>
-        </div>
-      </div>
-    </div>
-  {:else if users.length === 0}
-    <div class="list">
-      <div class="list-item">
-        <div class="list-item__meta">
-          <strong>No users found.</strong>
-          <small>Create the admin account to continue.</small>
-        </div>
-      </div>
-    </div>
-  {:else}
-    <div class="user-list">
-      {#each users as user}
-        <div class="user-card">
-          <div class="user-card__header">
-            <div>
-              <strong>{user.name || user.email}</strong>
-              <small>{user.email}</small>
+    <div class="admin-users-body">
+      {#if usersLoading}
+        <div class="list">
+          <div class="list-item">
+            <div class="list-item__meta">
+              <strong>Loading users…</strong>
+              <small>Fetching accounts and sessions.</small>
             </div>
-            <button type="button" class="btn ghost" on:click={() => revokeSessions(user.id)}>
-              Revoke sessions
-            </button>
           </div>
-          <div class="user-meta">
-            <span>Created: {formatDate(user.createdAt)}</span>
-            <span>Updated: {formatDate(user.updatedAt)}</span>
-            <span>{user.sessions?.length ?? 0} sessions</span>
+        </div>
+      {:else if users.length === 0}
+        <div class="list">
+          <div class="list-item">
+            <div class="list-item__meta">
+              <strong>No users found.</strong>
+              <small>Create the admin account to continue.</small>
+            </div>
           </div>
-          <div class="account-grid">
-            {#each user.accounts ?? [] as account}
-              <div class="account-card">
-                <div class="account-meta">
-                  <strong>{providerLabel(account.providerId)}</strong>
-                  <small>{account.accountId}</small>
+        </div>
+      {:else}
+        <div class="user-list">
+          {#each users as user}
+            <div class="user-card">
+              <div class="user-card__header">
+                <div>
+                  <strong>{user.name || user.email}</strong>
+                  <small>{user.email}</small>
                 </div>
-                <button
-                  type="button"
-                  class="btn muted"
-                  on:click={() => unlinkAccount(user.id, account.id)}
-                  disabled={(user.accounts?.length ?? 0) <= 1}
-                >
-                  Unlink
+                <button type="button" class="btn ghost" on:click={() => revokeSessions(user.id)}>
+                  Revoke sessions
                 </button>
               </div>
-            {/each}
-          </div>
+              <div class="user-meta">
+                <span>Created: {formatDate(user.createdAt)}</span>
+                <span>Updated: {formatDate(user.updatedAt)}</span>
+                <span>{user.sessions?.length ?? 0} sessions</span>
+              </div>
+              <div class="account-grid">
+                {#each user.accounts ?? [] as account}
+                  <div class="account-card">
+                    <div class="account-meta">
+                      <strong>{providerLabel(account.providerId)}</strong>
+                      <small>{account.accountId}</small>
+                    </div>
+                    <button
+                      type="button"
+                      class="btn muted"
+                      on:click={() => unlinkAccount(user.id, account.id)}
+                      disabled={(user.accounts?.length ?? 0) <= 1}
+                    >
+                      Unlink
+                    </button>
+                  </div>
+                {/each}
+              </div>
+            </div>
+          {/each}
         </div>
-      {/each}
+      {/if}
     </div>
-  {/if}
-</div>
+  </div>
+{/if}

@@ -2,6 +2,9 @@ import { APIError, betterAuth } from 'better-auth';
 import { getMigrations } from 'better-auth/db';
 import { genericOAuth } from 'better-auth/plugins';
 import { sveltekitCookies } from 'better-auth/svelte-kit';
+import { mkdir } from 'node:fs/promises';
+import { dirname } from 'node:path';
+import { building } from '$app/environment';
 import { getRequestEvent } from '$app/server';
 import { env as privateEnv } from '$env/dynamic/private';
 import { buildOidcProviderConfig } from '$lib/admin-settings.server';
@@ -9,6 +12,7 @@ import { buildOidcProviderConfig } from '$lib/admin-settings.server';
 const database = await createDatabase('data/auth.sqlite');
 
 async function createDatabase(path: string) {
+  await mkdir(dirname(path), { recursive: true });
   const isBun = typeof Bun !== 'undefined';
 
   if (isBun) {
@@ -61,8 +65,14 @@ if (oidcProvider) {
   );
 }
 
+const authSecret =
+  privateEnv.BETTER_AUTH_SECRET ||
+  privateEnv.AUTH_SECRET ||
+  (building ? 'subrelay-build-secret-change-me' : undefined);
+
 const authConfig = {
   appName: 'SubRelay',
+  secret: authSecret,
   baseURL: privateEnv.BETTER_AUTH_URL || privateEnv.BETTER_AUTH_BASE_URL,
   account: {
     accountLinking: {
@@ -87,7 +97,9 @@ const authConfig = {
     }
   },
   emailAndPassword: {
-    enabled: true
+    enabled: true,
+    minPasswordLength: 12,
+    maxPasswordLength: 128
   },
   plugins
 };
