@@ -13,4 +13,5 @@ cleanup() {
 
 trap cleanup INT TERM EXIT
 
-exec bun --cwd /app/frontend run preview --host 0.0.0.0 --port "$WEB_PORT"
+cd /app/frontend
+exec bun run preview --host 0.0.0.0 --port "$WEB_PORT"
