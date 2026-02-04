@@ -11,9 +11,7 @@ services:
     image: ghcr.io/samumatic/subrelay:latest
     container_name: subrelay
     restart: unless-stopped
-    environment:
-      SUBRELAY_URL: http://localhost:5173
-      AUTH_SECRET: replace-with-a-secure-secret
+    env_file: .env
     ports:
       - "5173:5173"
     volumes:
