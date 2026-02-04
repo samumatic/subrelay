@@ -1,4 +1,6 @@
 import { env as privateEnv } from '$env/dynamic/private';
+import { mkdir } from 'node:fs/promises';
+import { dirname } from 'node:path';
 
 type DbStatement = {
   all: (...params: unknown[]) => unknown[];
@@ -23,17 +25,22 @@ export function getAuthDb(): Promise<AuthDb> {
 
 async function createAuthDb(): Promise<AuthDb> {
   const dbPath = privateEnv.BETTER_AUTH_DB_PATH || 'data/auth.sqlite';
+  await mkdir(dirname(dbPath), { recursive: true });
   const isBun = typeof Bun !== 'undefined';
 
   if (isBun) {
     const { Database } = await import('bun:sqlite');
     const db = new Database(dbPath);
-    return createWrapper((sql) => db.query(sql));
+    const wrapper = createWrapper((sql) => db.query(sql));
+    wrapper.run('PRAGMA foreign_keys = ON');
+    return wrapper;
   }
 
   const { DatabaseSync } = await import('node:sqlite');
   const db = new DatabaseSync(dbPath);
-  return createWrapper((sql) => db.prepare(sql));
+  const wrapper = createWrapper((sql) => db.prepare(sql));
+  wrapper.run('PRAGMA foreign_keys = ON');
+  return wrapper;
 }
 
 function createWrapper(prepare: (sql: string) => DbStatement): AuthDb {

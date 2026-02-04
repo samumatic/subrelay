@@ -473,64 +473,6 @@ button {
   gap: 18px;
 }
 
-.tabs {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 6px;
-  border-radius: 999px;
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  box-shadow: var(--shadow-soft);
-  margin: 10px 0 22px;
-  flex-wrap: wrap;
-}
-
-.tab {
-  border: none;
-  background: transparent;
-  padding: 8px 16px;
-  border-radius: 999px;
-  font-weight: 600;
-  color: var(--text-muted);
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.tab--active {
-  background: var(--surface);
-  color: var(--text);
-  box-shadow: var(--shadow-soft);
-}
-
-.tab:focus-visible {
-  outline: 2px solid var(--accent-2);
-  outline-offset: 2px;
-}
-
-.admin-grid {
-  display: grid;
-  gap: 18px;
-}
-
-.admin-oidc-card,
-.admin-users-card {
-  max-width: 960px;
-}
-
-.admin-oidc-body {
-  display: grid;
-  gap: 16px;
-}
-
-.admin-users-body {
-  display: grid;
-  gap: 16px;
-  max-height: min(60vh, 520px);
-  overflow: auto;
-  padding-right: 4px;
-}
-
 .stat {
   display: flex;
   flex-direction: column;
@@ -699,6 +641,15 @@ input {
   font-size: 0.95rem;
 }
 
+select {
+  padding: 12px 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+  color: var(--text);
+  font-size: 0.95rem;
+}
+
 textarea {
   padding: 12px 14px;
   border-radius: 14px;
@@ -817,6 +768,13 @@ textarea {
   gap: 16px;
 }
 
+.user-create-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 12px;
+  margin-bottom: 14px;
+}
+
 .user-card {
   border-radius: 18px;
   border: 1px solid var(--border);
@@ -841,12 +799,32 @@ textarea {
   color: var(--text-muted);
 }
 
+.user-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .user-meta {
   display: flex;
   flex-wrap: wrap;
   gap: 12px;
   font-size: 0.85rem;
   color: var(--text-muted);
+}
+
+.user-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.user-reset-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 10px;
+  align-items: end;
 }
 
 .account-grid {
@@ -940,5 +918,9 @@ textarea {
   .companion-header {
     flex-direction: column;
     align-items: flex-start;
+  }
+
+  .user-reset-grid {
+    grid-template-columns: 1fr;
   }
 }

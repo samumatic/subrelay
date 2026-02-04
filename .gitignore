@@ -3,6 +3,9 @@ node_modules/
 .svelte-kit/
 /build/
 /dist/
+frontend/.svelte-kit/
+frontend/build/
+frontend/dist/
 
 # Go
 /bin/

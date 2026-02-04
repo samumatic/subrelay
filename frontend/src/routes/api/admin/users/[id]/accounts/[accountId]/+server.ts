@@ -1,9 +1,13 @@
 import { json } from '@sveltejs/kit';
 import { getAuthDb } from '$lib/auth-db.server';
+import { isAdminUser } from '$lib/user-management.server';
 
 export const DELETE = async ({ locals, params }) => {
-  if (!locals.user) {
+  if (!locals.user?.id) {
     return json({ error: 'unauthorized' }, { status: 401 });
+  }
+  if (!(await isAdminUser(locals.user.id))) {
+    return json({ error: 'forbidden' }, { status: 403 });
   }
 
   const userId = params.id;
