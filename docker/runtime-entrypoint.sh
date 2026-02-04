@@ -26,4 +26,6 @@ cleanup() {
 trap cleanup INT TERM EXIT
 
 cd /app/frontend
-exec PORT="$WEB_PORT" HOST="0.0.0.0" bun ./build
+export PORT="$WEB_PORT"
+export HOST="0.0.0.0"
+exec bun ./build
