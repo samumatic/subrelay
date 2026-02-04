@@ -25,16 +25,34 @@ async function proxy(request: Request, path: string, search: string) {
     init.duplex = 'half';
   }
 
-  const upstream = await fetch(buildUpstreamUrl(path, search), init);
-  const responseHeaders = new Headers(upstream.headers);
-  responseHeaders.delete('connection');
-  responseHeaders.delete('transfer-encoding');
+  try {
+    const upstream = await fetch(buildUpstreamUrl(path, search), init);
+    const responseHeaders = new Headers(upstream.headers);
+    responseHeaders.delete('connection');
+    responseHeaders.delete('transfer-encoding');
 
-  return new Response(upstream.body, {
-    status: upstream.status,
-    statusText: upstream.statusText,
-    headers: responseHeaders
-  });
+    return new Response(upstream.body, {
+      status: upstream.status,
+      statusText: upstream.statusText,
+      headers: responseHeaders
+    });
+  } catch (error) {
+    console.error('[SubRelay][proxy] upstream request failed', {
+      method: request.method,
+      path,
+      search,
+      upstream: buildUpstreamUrl(path, search),
+      error
+    });
+
+    return Response.json(
+      {
+        error: 'upstream_unavailable',
+        message: 'SubRelay API is not reachable yet. Try again in a few seconds.'
+      },
+      { status: 502 }
+    );
+  }
 }
 
 const handler: RequestHandler = async ({ request, params, url }) => {
