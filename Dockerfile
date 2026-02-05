@@ -32,19 +32,7 @@ COPY frontend ./
 RUN bun run build \
   && find ./build -type f -name '*.map' -delete
 
-FROM node:24-alpine AS frontend
-WORKDIR /app/frontend
-
-ENV NODE_ENV=production \
-  PORT=5173 \
-  HOST=0.0.0.0
-EXPOSE 5173
-
-COPY --from=frontend-build /app/frontend/build ./build
-
-CMD ["node", "./build/index.js"]
-
-FROM node:24-alpine AS runtime
+FROM oven/bun:1.3.8-alpine AS runtime
 WORKDIR /app
 
 ARG VERSION=dev
@@ -65,11 +53,11 @@ COPY --from=frontend-build /app/frontend/build ./frontend/build
 COPY docker/runtime-entrypoint.sh ./runtime-entrypoint.sh
 
 RUN mkdir -p /app/data \
-  && chown -R node:node /app \
+  && chown -R bun:bun /app \
   && chmod +x ./runtime-entrypoint.sh
 
 ENV SUBRELAY_DATA_DIR=/app/data \
   NODE_ENV=production
-USER node
+USER bun
 EXPOSE 5173
 CMD ["./runtime-entrypoint.sh"]
