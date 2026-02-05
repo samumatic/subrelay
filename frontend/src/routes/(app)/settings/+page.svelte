@@ -67,9 +67,9 @@
   $: currentUserId = $session?.data?.user?.id || null;
   $: currentUserEmail = $session?.data?.user?.email || 'user';
   $: isAdmin = Boolean(data?.isAdmin);
-  const baseTabs = [{ id: 'account', label: 'Account & Security' }];
+  const baseTabs = [{ id: 'account', label: 'Account' }];
   const adminTabs = [
-    { id: 'relay', label: 'Relay & Imports' },
+    { id: 'relay', label: 'Core' },
     { id: 'connectors', label: 'Integrations' },
     { id: 'oidc', label: 'OIDC' },
     { id: 'users', label: 'Users' }
@@ -549,6 +549,13 @@
         />
         <small class="helper">How long raw import files are kept.</small>
       </label>
+      <label class="toggle">
+        <div>
+          <strong>Allow user self-registration</strong>
+          <small>When off, only admins can create users from the Users tab.</small>
+        </div>
+        <input type="checkbox" bind:checked={settings.enableUserRegistration} />
+      </label>
     </div>
   </div>
 {/if}
@@ -564,13 +571,6 @@
           <small>Apply incoming subscriptions immediately.</small>
         </div>
         <input type="checkbox" bind:checked={settings.autoMergeImports} />
-      </label>
-      <label class="toggle">
-        <div>
-          <strong>Allow user self-registration</strong>
-          <small>When off, only admins can create users from the Users tab.</small>
-        </div>
-        <input type="checkbox" bind:checked={settings.enableUserRegistration} />
       </label>
     </div>
   </div>
@@ -707,7 +707,7 @@
           <small>
             {callbackUrl
               ? callbackUrl
-              : 'Set the Base URL in Relay & Imports tab to see the callback URL.'}
+              : 'Set the Base URL in Core tab to see the callback URL.'}
           </small>
         </div>
         <span class="badge secondary">OIDC</span>
