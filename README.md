@@ -42,6 +42,3 @@ openssl rand -base64 32
 
 4. Open:
 - App: `http://localhost:5173`
-
-All SubRelay data (auth, users, settings, subscriptions) is stored in one SQLite file:
-`/app/data/subrelay.sqlite`
