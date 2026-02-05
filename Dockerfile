@@ -32,7 +32,7 @@ COPY frontend ./
 RUN bun run build \
   && find ./build -type f -name '*.map' -delete
 
-FROM node:22-alpine AS frontend
+FROM node:24-alpine AS frontend
 WORKDIR /app/frontend
 
 ENV NODE_ENV=production \
@@ -44,7 +44,7 @@ COPY --from=frontend-build /app/frontend/build ./build
 
 CMD ["node", "./build/index.js"]
 
-FROM node:22-alpine AS runtime
+FROM node:24-alpine AS runtime
 WORKDIR /app
 
 ARG VERSION=dev
