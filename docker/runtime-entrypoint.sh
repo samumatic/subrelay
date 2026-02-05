@@ -28,4 +28,4 @@ trap cleanup INT TERM EXIT
 cd /app/frontend
 export PORT="$WEB_PORT"
 export HOST="0.0.0.0"
-exec bun ./build
+exec node ./build/index.js

@@ -1,5 +1,6 @@
 export const PASSWORD_MIN_LENGTH = 12;
-export const PASSWORD_MAX_LENGTH = 128;
+// Kept intentionally high to allow passphrases while preventing abuse-sized payloads.
+export const PASSWORD_MAX_LENGTH = 4096;
 
 export type PasswordPolicyRule = {
   id: string;
@@ -40,6 +41,14 @@ export function getPasswordPolicyRules(password: string): PasswordPolicyRule[] {
       passed: /[^A-Za-z0-9]/.test(password)
     }
   ];
+}
+
+export function getFailedPasswordPolicyRules(password: string): PasswordPolicyRule[] {
+  return getPasswordPolicyRules(password).filter((rule) => !rule.passed);
+}
+
+export function isPasswordPolicyError(message: string | null | undefined): boolean {
+  return typeof message === 'string' && message.startsWith('Password must ');
 }
 
 export function validatePasswordStrength(password: string): string | null {

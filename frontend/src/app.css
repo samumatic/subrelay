@@ -105,6 +105,13 @@ a {
   text-decoration: none;
 }
 
+a[href],
+[role='button'],
+[role='tab'],
+summary {
+  cursor: pointer;
+}
+
 h1, h2, h3 {
   font-family: 'Space Grotesk', 'Manrope', system-ui, sans-serif;
   margin: 0;
@@ -125,6 +132,14 @@ p {
 
 button {
   font-family: inherit;
+}
+
+button:not(:disabled) {
+  cursor: pointer;
+}
+
+button:disabled {
+  cursor: not-allowed;
 }
 
 .app-shell {
@@ -419,6 +434,13 @@ button {
   gap: 16px;
 }
 
+.section-header__lead {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
 .section-actions {
   display: flex;
   align-items: center;
@@ -507,6 +529,55 @@ button {
   border-color: var(--border);
   background: var(--surface-2);
   color: var(--text);
+}
+
+.integration-back {
+  padding-inline: 12px;
+}
+
+.integration-submenu-head {
+  display: flex;
+  align-items: center;
+  margin-bottom: 2px;
+}
+
+.integration-guide {
+  display: grid;
+  gap: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.integration-guide__header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.integration-guide__toggle {
+  padding: 6px 12px;
+  font-size: 0.8rem;
+}
+
+.integration-guide__steps {
+  margin: 0;
+  padding-left: 18px;
+  display: grid;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 0.88rem;
+}
+
+.integration-configure {
+  cursor: pointer !important;
+}
+
+.integration-configure.unavailable {
+  cursor: not-allowed !important;
+  opacity: 0.7;
 }
 
 :root[data-theme='dark'] .btn.ghost {
@@ -958,6 +1029,55 @@ textarea {
   transition: border-color 0.2s ease, box-shadow 0.2s ease, background 0.2s ease;
 }
 
+input[type='checkbox'] {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 46px;
+  height: 28px;
+  padding: 0;
+  border-radius: 999px;
+  border: 1px solid color-mix(in srgb, var(--text) 24%, var(--border));
+  background: color-mix(in srgb, var(--surface-2) 62%, var(--surface-3));
+  cursor: pointer;
+  position: relative;
+  transition: border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+input[type='checkbox']::before {
+  content: '';
+  position: absolute;
+  top: 50%;
+  left: 3px;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: color-mix(in srgb, white 92%, var(--surface));
+  border: 1px solid color-mix(in srgb, var(--text) 24%, var(--border));
+  transform: translateY(-50%);
+  transition: transform 0.2s ease, border-color 0.2s ease, background 0.2s ease, box-shadow 0.2s ease;
+}
+
+input[type='checkbox']:checked {
+  border-color: color-mix(in srgb, var(--accent-3) 68%, var(--badge-success-border));
+  background: color-mix(in srgb, var(--accent-3) 35%, var(--surface-2));
+}
+
+input[type='checkbox']:checked::before {
+  transform: translate(18px, -50%);
+  border-color: color-mix(in srgb, var(--accent-3) 70%, var(--border));
+  background: color-mix(in srgb, white 88%, var(--accent-3));
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-3) 25%, transparent);
+}
+
+input[type='checkbox']:disabled {
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
+input[type='checkbox']:focus-visible {
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-3) 30%, transparent);
+}
+
 input::placeholder,
 textarea::placeholder {
   color: color-mix(in srgb, var(--text-muted) 90%, transparent);
@@ -985,6 +1105,11 @@ textarea:focus-visible {
   border-radius: 14px;
   border: 1px solid var(--border);
   background: var(--surface-2);
+  cursor: pointer;
+}
+
+.toggle:has(input:disabled) {
+  cursor: not-allowed;
 }
 
 .toggle strong {
@@ -996,9 +1121,8 @@ textarea:focus-visible {
   color: var(--text-muted);
 }
 
-.toggle input {
-  width: 18px;
-  height: 18px;
+.toggle input[type='checkbox'] {
+  margin: 0;
 }
 
 .helper {
@@ -1007,24 +1131,58 @@ textarea:focus-visible {
 }
 
 .password-policy {
-  margin: -2px 0 4px;
+  margin: 2px 0 6px;
   padding: 0;
   list-style: none;
   display: grid;
-  gap: 4px;
+  gap: 6px;
+}
+
+.password-policy--issues {
+  padding: 10px 12px;
+  border-radius: 12px;
+  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--notice-bg) 72%, var(--surface));
 }
 
 .password-policy li {
-  color: var(--text-muted);
+  color: color-mix(in srgb, var(--accent) 66%, var(--text));
   font-size: 0.82rem;
+  font-weight: 600;
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  line-height: 1.4;
 }
 
 .password-policy li::before {
-  content: '• ';
+  content: '!';
+  color: var(--accent);
+  font-weight: 700;
+  line-height: 1;
+  margin-top: 2px;
 }
 
 .password-policy li.passed {
   color: var(--accent-3);
+}
+
+.password-policy li.passed::before {
+  content: 'Done';
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--badge-success-border);
+  background: var(--badge-success-bg);
+  color: var(--accent-3);
+  font-size: 0.65rem;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  margin-top: 0;
+  line-height: 1.2;
+}
+
+.user-create-grid .password-policy--issues {
+  grid-column: 1 / -1;
 }
 
 .notice {
@@ -1098,23 +1256,49 @@ textarea:focus-visible {
 
 .user-list {
   display: grid;
-  gap: 16px;
+  gap: 18px;
+}
+
+.user-create-panel {
+  display: grid;
+  gap: 14px;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--border);
+  background: var(--surface-2);
+}
+
+.user-create-panel__head {
+  display: grid;
+  gap: 4px;
+}
+
+.user-create-panel__head small {
+  color: var(--text-muted);
+}
+
+.user-create-panel__actions {
+  display: flex;
+  justify-content: flex-end;
 }
 
 .user-create-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
   gap: 12px;
-  margin-bottom: 14px;
 }
 
 .user-card {
-  border-radius: 18px;
+  border-radius: 16px;
   border: 1px solid var(--border);
-  background: var(--surface-2);
-  padding: 16px;
+  background: linear-gradient(
+    160deg,
+    color-mix(in srgb, var(--surface-2) 94%, var(--accent-2)),
+    color-mix(in srgb, var(--surface) 94%, var(--accent))
+  );
+  padding: 18px;
   display: grid;
-  gap: 12px;
+  gap: 14px;
 }
 
 .user-card__header {
@@ -1124,12 +1308,33 @@ textarea:focus-visible {
   gap: 12px;
 }
 
-.user-card__header strong {
-  display: block;
+.user-card__identity {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
-.user-card__header small {
+.user-card__avatar {
+  width: 36px;
+  height: 36px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(120deg, var(--accent), var(--accent-2));
+  color: #0b0b0b;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.user-card__identity strong {
+  display: block;
+  overflow-wrap: anywhere;
+}
+
+.user-card__identity small {
   color: var(--text-muted);
+  overflow-wrap: anywhere;
 }
 
 .user-header-actions {
@@ -1142,27 +1347,52 @@ textarea:focus-visible {
 .user-meta {
   display: flex;
   flex-wrap: wrap;
-  gap: 12px;
+  gap: 10px;
   font-size: 0.85rem;
+}
+
+.user-meta span {
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 5px 10px;
+  background: var(--surface);
   color: var(--text-muted);
 }
 
 .user-actions {
-  display: flex;
-  flex-wrap: wrap;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(170px, 1fr));
   gap: 10px;
+}
+
+.user-actions .btn {
+  justify-content: center;
 }
 
 .user-reset-grid {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: minmax(0, 1fr) minmax(140px, auto);
   gap: 10px;
   align-items: end;
+  padding-top: 2px;
+  border-top: 1px dashed var(--border);
 }
 
 .account-grid {
   display: grid;
   gap: 10px;
+  padding-top: 2px;
+}
+
+.account-grid__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.account-grid__head small {
+  color: var(--text-muted);
 }
 
 .account-card {
@@ -1173,7 +1403,7 @@ textarea:focus-visible {
   padding: 12px 14px;
   border-radius: 14px;
   border: 1px solid var(--border);
-  background: var(--surface);
+  background: color-mix(in srgb, var(--surface) 88%, var(--surface-2));
 }
 
 .account-meta strong {

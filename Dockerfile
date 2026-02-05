@@ -7,7 +7,7 @@ RUN go mod download
 COPY backend/cmd ./cmd
 COPY backend/internal ./internal
 
-RUN go build -o /out/subrelay-api ./cmd/server
+RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/subrelay-api ./cmd/server
 
 FROM alpine:3.23 AS backend
 WORKDIR /app
@@ -22,27 +22,29 @@ EXPOSE 8080
 ENV PORT=8080
 CMD ["./subrelay-api"]
 
-FROM oven/bun:1.3.8 AS frontend-build
-WORKDIR /app
-
-COPY frontend/package.json frontend/bun.lock ./frontend/
-RUN bun install --cwd /app/frontend
-
-COPY frontend ./frontend
-WORKDIR /app/frontend
-RUN bun run build
-
-FROM oven/bun:1.3.8 AS frontend
+FROM oven/bun:1.3.8-alpine AS frontend-build
 WORKDIR /app/frontend
 
-ENV NODE_ENV=production
+COPY frontend/package.json frontend/bun.lock ./
+RUN bun install --frozen-lockfile
+
+COPY frontend ./
+RUN bun run build \
+  && find ./build -type f -name '*.map' -delete
+
+FROM node:22-alpine AS frontend
+WORKDIR /app/frontend
+
+ENV NODE_ENV=production \
+  PORT=5173 \
+  HOST=0.0.0.0
 EXPOSE 5173
 
-COPY --from=frontend-build /app/frontend ./
+COPY --from=frontend-build /app/frontend/build ./build
 
-CMD ["bun", "run", "preview", "--host", "0.0.0.0", "--port", "5173"]
+CMD ["node", "./build/index.js"]
 
-FROM oven/bun:1.3.8 AS runtime
+FROM node:22-alpine AS runtime
 WORKDIR /app
 
 ARG VERSION=dev
@@ -59,14 +61,15 @@ LABEL org.opencontainers.image.title="subrelay" \
   org.opencontainers.image.licenses="AGPL-3.0-only"
 
 COPY --from=backend-build /out/subrelay-api ./subrelay-api
-COPY --from=frontend-build /app/frontend ./frontend
+COPY --from=frontend-build /app/frontend/build ./frontend/build
 COPY docker/runtime-entrypoint.sh ./runtime-entrypoint.sh
 
 RUN mkdir -p /app/data \
-  && chown -R bun:bun /app \
+  && chown -R node:node /app \
   && chmod +x ./runtime-entrypoint.sh
 
-ENV SUBRELAY_DATA_DIR=/app/data
-USER bun
+ENV SUBRELAY_DATA_DIR=/app/data \
+  NODE_ENV=production
+USER node
 EXPOSE 5173
 CMD ["./runtime-entrypoint.sh"]

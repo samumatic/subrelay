@@ -4,6 +4,11 @@
   import { browser } from '$app/environment';
   import { authClient } from '$lib/auth-client';
   import ThemeToggle from '$lib/components/ThemeToggle.svelte';
+  import {
+    getFailedPasswordPolicyRules,
+    isPasswordPolicyError,
+    validatePasswordStrength
+  } from '$lib/password-policy';
 
   export let data;
 
@@ -42,6 +47,7 @@
   let usersLoading = true;
   let userMessage = '';
   let creatingUser = false;
+  let showNewUserPasswordPolicy = false;
   let selfPasswordUpdating = false;
   let selfStatus = 'idle';
   let selfMessage = '';
@@ -63,19 +69,21 @@
   $: isAdmin = Boolean(data?.isAdmin);
   const baseTabs = [{ id: 'account', label: 'Account & Security' }];
   const adminTabs = [
-    { id: 'relay', label: 'Relay' },
-    { id: 'imports', label: 'Imports' },
+    { id: 'relay', label: 'Relay & Imports' },
     { id: 'connectors', label: 'Integrations' },
     { id: 'oidc', label: 'OIDC' },
     { id: 'users', label: 'Users' }
   ];
-  const adminConfigTabIDs = ['relay', 'imports', 'connectors', 'oidc'];
+  const adminConfigTabIDs = ['relay', 'connectors', 'oidc'];
   let activeTab = 'account';
   $: tabs = isAdmin ? [...baseTabs, ...adminTabs] : baseTabs;
   $: if (!tabs.find((tab) => tab.id === activeTab)) {
     activeTab = tabs[0]?.id || 'account';
   }
   $: showConfigActions = isAdmin && adminConfigTabIDs.includes(activeTab);
+  $: newUserPasswordRules = showNewUserPasswordPolicy
+    ? getFailedPasswordPolicyRules(newUser.password)
+    : [];
 
   const normalizePayload = (payload) => ({
     ...defaults,
@@ -172,6 +180,13 @@
       userMessage = 'Name, email, and password are required.';
       return;
     }
+    const passwordError = validatePasswordStrength(newUser.password);
+    if (passwordError) {
+      userMessage = passwordError;
+      showNewUserPasswordPolicy = true;
+      return;
+    }
+    showNewUserPasswordPolicy = false;
 
     creatingUser = true;
     try {
@@ -191,9 +206,13 @@
         password: '',
         role: 'user'
       };
+      showNewUserPasswordPolicy = false;
       await loadUsers();
     } catch (error) {
       userMessage = error?.message || 'Failed to create user.';
+      if (isPasswordPolicyError(userMessage)) {
+        showNewUserPasswordPolicy = true;
+      }
     } finally {
       creatingUser = false;
     }
@@ -534,7 +553,7 @@
   </div>
 {/if}
 
-{#if isAdmin && activeTab === 'imports'}
+{#if isAdmin && activeTab === 'relay'}
   <div class="card">
     <span>Imports</span>
     <h3>Policy</h3>
@@ -688,7 +707,7 @@
           <small>
             {callbackUrl
               ? callbackUrl
-              : 'Set the Base URL in Relay tab to see the callback URL.'}
+              : 'Set the Base URL in Relay & Imports tab to see the callback URL.'}
           </small>
         </div>
         <span class="badge secondary">OIDC</span>
@@ -717,31 +736,50 @@
       <div class="notice">{userMessage}</div>
     {/if}
 
-    <div class="user-create-grid">
-      <label class="field">
-        Name
-        <input type="text" bind:value={newUser.name} placeholder="Display name" />
-      </label>
-      <label class="field">
-        Email
-        <input type="email" bind:value={newUser.email} placeholder="user@example.com" />
-      </label>
-      <label class="field">
-        Initial password
-        <input type="password" bind:value={newUser.password} placeholder="Strong password" />
-        <small class="helper">12+ chars including upper/lowercase, number, and symbol.</small>
-      </label>
-      <label class="field">
-        Role
-        <select bind:value={newUser.role}>
-          <option value="user">User</option>
-          <option value="admin">Admin</option>
-        </select>
-      </label>
+    <div class="user-create-panel">
+      <div class="user-create-panel__head">
+        <strong>Create user</strong>
+        <small>Add a local account with role-based access.</small>
+      </div>
+      <div class="user-create-grid">
+        <label class="field">
+          Name
+          <input type="text" bind:value={newUser.name} placeholder="Display name" />
+        </label>
+        <label class="field">
+          Email
+          <input type="email" bind:value={newUser.email} placeholder="user@example.com" />
+        </label>
+        <label class="field">
+          Initial password
+          <input
+            type="password"
+            bind:value={newUser.password}
+            placeholder="Strong password"
+            aria-describedby={newUserPasswordRules.length ? 'admin-create-password-policy' : undefined}
+          />
+        </label>
+        {#if newUserPasswordRules.length}
+          <ul id="admin-create-password-policy" class="password-policy password-policy--issues">
+            {#each newUserPasswordRules as rule}
+              <li>{rule.label}</li>
+            {/each}
+          </ul>
+        {/if}
+        <label class="field">
+          Role
+          <select bind:value={newUser.role}>
+            <option value="user">User</option>
+            <option value="admin">Admin</option>
+          </select>
+        </label>
+      </div>
+      <div class="user-create-panel__actions">
+        <button type="button" class="btn primary" on:click={createUser} disabled={creatingUser}>
+          {creatingUser ? 'Creating…' : 'Create user'}
+        </button>
+      </div>
     </div>
-    <button type="button" class="btn primary" on:click={createUser} disabled={creatingUser}>
-      {creatingUser ? 'Creating…' : 'Create user'}
-    </button>
 
     {#if usersLoading}
       <div class="list">
@@ -766,9 +804,12 @@
         {#each users as user}
           <div class="user-card">
             <div class="user-card__header">
-              <div>
-                <strong>{user.name || user.email}</strong>
-                <small>{user.email}</small>
+              <div class="user-card__identity">
+                <span class="user-card__avatar">{(user.name || user.email || '?').trim().charAt(0).toUpperCase()}</span>
+                <div>
+                  <strong>{user.name || user.email}</strong>
+                  <small>{user.email}</small>
+                </div>
               </div>
               <div class="user-header-actions">
                 <span class={`badge ${user.role === 'admin' ? 'secondary' : ''}`}>{user.role}</span>
@@ -778,9 +819,9 @@
               </div>
             </div>
             <div class="user-meta">
-              <span>Created: {formatDate(user.createdAt)}</span>
-              <span>Updated: {formatDate(user.updatedAt)}</span>
-              <span>{user.sessions?.length ?? 0} sessions</span>
+              <span>Created {formatDate(user.createdAt)}</span>
+              <span>Updated {formatDate(user.updatedAt)}</span>
+              <span>{user.sessions?.length ?? 0} active sessions</span>
             </div>
             <div class="user-actions">
               <button
@@ -804,7 +845,7 @@
               </button>
               <button
                 type="button"
-                class="btn muted"
+                class="btn muted quick-delete"
                 on:click={() => deleteUser(user.id)}
                 disabled={user.id === currentUserId}
               >
@@ -827,6 +868,10 @@
               </button>
             </div>
             <div class="account-grid">
+              <div class="account-grid__head">
+                <strong>Linked accounts</strong>
+                <small>{(user.accounts?.length ?? 0)} provider(s)</small>
+              </div>
               {#each user.accounts ?? [] as account}
                 <div class="account-card">
                   <div class="account-meta">

@@ -1,7 +1,7 @@
 <script>
   import { env as publicEnv } from '$env/dynamic/public';
   import { invalidateAll } from '$app/navigation';
-  import { onMount } from 'svelte';
+  import { onDestroy, onMount } from 'svelte';
 
   export let data;
 
@@ -42,6 +42,10 @@
     prune: false
   };
 
+  let lastSavedConnectorConfig = JSON.stringify(connectorConfig);
+  let autoSaveTimer = null;
+  let connectorStateLoaded = true;
+
   let activeConfig = null;
 
   $: configuredCount =
@@ -58,6 +62,25 @@
     );
   $: configurableCount =
     Number(availability.newpipe) + Number(availability.invidious) + Number(availability.tubeshelf);
+  $: newpipeStatus = !availability.newpipe
+    ? 'Disabled'
+    : connectorConfig.newpipe.enabled
+      ? 'Configured'
+      : 'Unconfigured';
+  $: invidiousConfigured =
+    connectorConfig.invidious.enabled && connectorConfig.invidious.instance.trim().length > 0;
+  $: invidiousStatus = !availability.invidious
+    ? 'Disabled'
+    : invidiousConfigured
+      ? 'Configured'
+      : 'Unconfigured';
+  $: tubeshelfConfigured =
+    connectorConfig.tubeshelf.enabled && connectorConfig.tubeshelf.endpoint.trim().length > 0;
+  $: tubeshelfStatus = !availability.tubeshelf
+    ? 'Disabled'
+    : tubeshelfConfigured
+      ? 'Configured'
+      : 'Unconfigured';
 
   const setNotice = (status, message) => {
     noticeStatus = status;
@@ -93,6 +116,8 @@
         endpoint: settings?.tubeshelf?.endpoint || ''
       }
     };
+    lastSavedConnectorConfig = JSON.stringify(connectorConfig);
+    connectorStateLoaded = true;
   };
 
   const loadConnectorState = async () => {
@@ -111,9 +136,11 @@
     }
   };
 
-  const saveConnectorConfig = async () => {
+  const saveConnectorConfig = async ({ fromAuto = false } = {}) => {
     configSaving = true;
-    setNotice('idle', '');
+    if (!fromAuto) {
+      setNotice('idle', '');
+    }
 
     try {
       const res = await fetch('/api/user/connectors', {
@@ -129,13 +156,31 @@
 
       applyUserConnectorPayload(payload);
 
-      setNotice('success', 'Integration settings saved.');
+      if (!fromAuto) {
+        setNotice('success', 'Integration settings saved.');
+      }
       await invalidateAll();
     } catch (error) {
       setNotice('error', error?.message || 'Failed to save integration settings.');
     } finally {
       configSaving = false;
     }
+  };
+
+  const queueAutoSave = () => {
+    if (autoSaveTimer) {
+      clearTimeout(autoSaveTimer);
+    }
+    autoSaveTimer = setTimeout(() => {
+      autoSaveTimer = null;
+      if (loading || configSaving) {
+        queueAutoSave();
+        return;
+      }
+      if (JSON.stringify(connectorConfig) !== lastSavedConnectorConfig) {
+        saveConnectorConfig({ fromAuto: true });
+      }
+    }, 700);
   };
 
   const runPull = async () => {
@@ -235,25 +280,39 @@
     }
   };
 
-  const toggleConfig = (key) => {
-    activeConfig = activeConfig === key ? null : key;
+  const openConfig = (key) => {
+    activeConfig = key;
   };
 
+  const openConfigIfAvailable = (key) => {
+    if (!availability?.[key]) {
+      return;
+    }
+    openConfig(key);
+  };
+
+  const closeConfig = () => {
+    activeConfig = null;
+  };
+
+  $: if (connectorStateLoaded && JSON.stringify(connectorConfig) !== lastSavedConnectorConfig) {
+    queueAutoSave();
+  }
+
   onMount(loadConnectorState);
+  onDestroy(() => {
+    if (autoSaveTimer) {
+      clearTimeout(autoSaveTimer);
+    }
+  });
 </script>
 
 <div class="section-header">
-  <div>
-    <h1>Integrations</h1>
-    <p>Configure your connectors and import bridges in one place.</p>
-  </div>
-  <div class="section-actions">
-    <button type="button" class="btn ghost" on:click={loadConnectorState} disabled={loading || configSaving}>
-      {loading ? 'Refreshing…' : 'Refresh'}
-    </button>
-    <button type="button" class="btn primary" on:click={saveConnectorConfig} disabled={configSaving || loading}>
-      {configSaving ? 'Saving…' : 'Save configuration'}
-    </button>
+  <div class="section-header__lead">
+    <div>
+      <h1>Integrations</h1>
+      <p>Configure your connectors and import bridges in one place.</p>
+    </div>
   </div>
 </div>
 
@@ -261,126 +320,109 @@
   <div class={`notice ${noticeStatus === 'success' ? 'notice--success' : ''}`}>{noticeMessage}</div>
 {/if}
 
-<div class="card">
-  <span>Your setup</span>
-  <h3>Application configurations</h3>
-  <p class="helper">
-    Configured {configuredCount} of {configurableCount} available integrations for your account.
-    {#if configurableCount < 3}
-      Some integrations are disabled globally by your administrator.
-    {/if}
-  </p>
+{#if !activeConfig}
+  <div class="card">
+    <span>Your setup</span>
+    <h3>Application configurations</h3>
+    <p class="helper">
+      Configured {configuredCount} of {configurableCount} available integrations for your account.
+      {#if configurableCount < 3}
+        Some integrations are disabled globally by your administrator.
+      {/if}
+    </p>
 
-  <div class="list">
-    <div class="list-item">
-      <div class="list-item__meta">
-        <strong>NewPipe mobile import</strong>
-        <small>
-          {#if !availability.newpipe}
-            Disabled by admin
-          {:else if connectorConfig.newpipe.enabled}
-            Configured
-          {:else}
-            Unconfigured
-          {/if}
-        </small>
+    <div class="list">
+      <div class="list-item">
+        <div class="list-item__meta">
+          <strong>NewPipe</strong>
+          <small>Mobile import</small>
+        </div>
+        <div class="section-actions">
+          <span class="pill">{newpipeStatus}</span>
+          <button
+            type="button"
+            class={`btn muted integration-configure ${availability.newpipe ? '' : 'unavailable'}`}
+            on:click={() => openConfigIfAvailable('newpipe')}
+            aria-disabled={!availability.newpipe}
+          >
+            Configure
+          </button>
+        </div>
       </div>
-      <div class="section-actions">
-        <span class={`badge ${!availability.newpipe ? '' : connectorConfig.newpipe.enabled ? 'success' : 'secondary'}`}>
-          {!availability.newpipe ? 'Disabled' : connectorConfig.newpipe.enabled ? 'Configured' : 'Unconfigured'}
-        </span>
-        <button
-          type="button"
-          class="btn muted"
-          on:click={() => toggleConfig('newpipe')}
-          disabled={!availability.newpipe}
-        >
-          {activeConfig === 'newpipe' ? 'Close' : 'Configure'}
-        </button>
-      </div>
-    </div>
 
-    <div class="list-item">
-      <div class="list-item__meta">
-        <strong>Invidious API sync</strong>
-        <small>
-          {#if !availability.invidious}
-            Disabled by admin
-          {:else if connectorConfig.invidious.enabled && connectorConfig.invidious.instance}
-            Configured for {connectorConfig.invidious.instance}
-          {:else}
-            Unconfigured
-          {/if}
-        </small>
+      <div class="list-item">
+        <div class="list-item__meta">
+          <strong>Invidious</strong>
+          <small>API sync</small>
+        </div>
+        <div class="section-actions">
+          <span class="pill">{invidiousStatus}</span>
+          <button
+            type="button"
+            class={`btn muted integration-configure ${availability.invidious ? '' : 'unavailable'}`}
+            on:click={() => openConfigIfAvailable('invidious')}
+            aria-disabled={!availability.invidious}
+          >
+            Configure
+          </button>
+        </div>
       </div>
-      <div class="section-actions">
-        <span class={`badge ${!availability.invidious ? '' : connectorConfig.invidious.enabled && connectorConfig.invidious.instance ? 'success' : 'secondary'}`}>
-          {!availability.invidious
-            ? 'Disabled'
-            : connectorConfig.invidious.enabled && connectorConfig.invidious.instance
-              ? 'Configured'
-              : 'Unconfigured'}
-        </span>
-        <button
-          type="button"
-          class="btn muted"
-          on:click={() => toggleConfig('invidious')}
-          disabled={!availability.invidious}
-        >
-          {activeConfig === 'invidious' ? 'Close' : 'Configure'}
-        </button>
-      </div>
-    </div>
 
-    <div class="list-item">
-      <div class="list-item__meta">
-        <strong>TubeShelf endpoint sync</strong>
-        <small>
-          {#if !availability.tubeshelf}
-            Disabled by admin
-          {:else if connectorConfig.tubeshelf.enabled && connectorConfig.tubeshelf.endpoint}
-            Configured for {connectorConfig.tubeshelf.endpoint}
-          {:else}
-            Unconfigured
-          {/if}
-        </small>
-      </div>
-      <div class="section-actions">
-        <span class={`badge ${!availability.tubeshelf ? '' : connectorConfig.tubeshelf.enabled && connectorConfig.tubeshelf.endpoint ? 'success' : 'secondary'}`}>
-          {!availability.tubeshelf
-            ? 'Disabled'
-            : connectorConfig.tubeshelf.enabled && connectorConfig.tubeshelf.endpoint
-              ? 'Configured'
-              : 'Unconfigured'}
-        </span>
-        <button
-          type="button"
-          class="btn muted"
-          on:click={() => toggleConfig('tubeshelf')}
-          disabled={!availability.tubeshelf}
-        >
-          {activeConfig === 'tubeshelf' ? 'Close' : 'Configure'}
-        </button>
+      <div class="list-item">
+        <div class="list-item__meta">
+          <strong>TubeShelf</strong>
+          <small>Endpoint sync</small>
+        </div>
+        <div class="section-actions">
+          <span class="pill">{tubeshelfStatus}</span>
+          <button
+            type="button"
+            class={`btn muted integration-configure ${availability.tubeshelf ? '' : 'unavailable'}`}
+            on:click={() => openConfigIfAvailable('tubeshelf')}
+            aria-disabled={!availability.tubeshelf}
+          >
+            Configure
+          </button>
+        </div>
       </div>
     </div>
   </div>
-</div>
-
-{#if activeConfig}
+{:else}
   <div class="card">
+    <div class="integration-submenu-head">
+      <button type="button" class="btn ghost integration-back" on:click={closeConfig}>
+        ← Back
+      </button>
+    </div>
     <span>Integration settings</span>
     {#if activeConfig === 'newpipe'}
       <h3>NewPipe mobile import</h3>
       {#if !availability.newpipe}
         <div class="notice">This integration is disabled globally by an administrator.</div>
       {:else}
-        <label class="toggle">
-          <div>
-            <strong>Enable NewPipe mobile uploads</strong>
-            <small>Shows the Mobile upload entry in your profile menu.</small>
+        <div class="form-grid">
+          <label class="toggle">
+            <div>
+              <strong>Enable NewPipe mobile uploads</strong>
+              <small>Add SubRelay as a web app on Android to unlock the upload screen quickly.</small>
+            </div>
+            <input type="checkbox" bind:checked={connectorConfig.newpipe.enabled} />
+          </label>
+
+          <div class="integration-guide">
+            <div class="integration-guide__header">
+              <strong>Quick setup</strong>
+            </div>
+            <p class="helper">
+              Add this page to your Android home screen as a web app; the upload view appears automatically after opening it.
+            </p>
+            <ol class="integration-guide__steps">
+              <li>Open SubRelay in your Android browser and choose <em>Add to Home screen</em>.</li>
+              <li>Launch SubRelay from the new home screen icon.</li>
+              <li>Follow the displayed upload instructions. If the mobile view is not shown automatically, open your username menu and choose Mobile upload.</li>
+            </ol>
           </div>
-          <input type="checkbox" bind:checked={connectorConfig.newpipe.enabled} />
-        </label>
+        </div>
       {/if}
     {/if}
 

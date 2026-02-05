@@ -1,7 +1,11 @@
 <script>
   import { authClient } from '$lib/auth-client';
   import { goto } from '$app/navigation';
-  import { getPasswordPolicyRules, validatePasswordStrength } from '$lib/password-policy';
+  import {
+    getFailedPasswordPolicyRules,
+    isPasswordPolicyError,
+    validatePasswordStrength
+  } from '$lib/password-policy';
 
   export let data;
 
@@ -11,9 +15,10 @@
   let confirmPassword = '';
   let error = '';
   let loading = false;
+  let showSetupPasswordPolicy = false;
 
   const redirectTo = data?.redirectTo || '/';
-  $: setupPasswordRules = getPasswordPolicyRules(password);
+  $: setupPasswordRules = showSetupPasswordPolicy ? getFailedPasswordPolicyRules(password) : [];
 
   const handleSetup = async () => {
     error = '';
@@ -26,8 +31,10 @@
     const passwordError = validatePasswordStrength(password);
     if (passwordError) {
       error = passwordError;
+      showSetupPasswordPolicy = true;
       return;
     }
+    showSetupPasswordPolicy = false;
 
     if (password !== confirmPassword) {
       error = 'Passwords do not match.';
@@ -55,6 +62,9 @@
 
     if (signUpError) {
       error = signUpError.message || 'Admin setup failed.';
+      if (isPasswordPolicyError(error)) {
+        showSetupPasswordPolicy = true;
+      }
     }
 
     loading = false;
@@ -103,14 +113,16 @@
           type="password"
           bind:value={password}
           autocomplete="new-password"
-          aria-describedby="setup-password-policy"
+          aria-describedby={setupPasswordRules.length ? 'setup-password-policy' : undefined}
         />
       </div>
-      <ul id="setup-password-policy" class="password-policy">
-        {#each setupPasswordRules as rule}
-          <li class:passed={rule.passed}>{rule.label}</li>
-        {/each}
-      </ul>
+      {#if setupPasswordRules.length}
+        <ul id="setup-password-policy" class="password-policy password-policy--issues">
+          {#each setupPasswordRules as rule}
+            <li>{rule.label}</li>
+          {/each}
+        </ul>
+      {/if}
 
       <div class="field">
         <label for="confirm">Confirm password</label>

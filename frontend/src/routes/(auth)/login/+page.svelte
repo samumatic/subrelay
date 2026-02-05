@@ -2,7 +2,11 @@
   import { authClient } from '$lib/auth-client';
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
-  import { getPasswordPolicyRules, validatePasswordStrength } from '$lib/password-policy';
+  import {
+    getFailedPasswordPolicyRules,
+    isPasswordPolicyError,
+    validatePasswordStrength
+  } from '$lib/password-policy';
 
   export let data;
 
@@ -18,12 +22,15 @@
   let loading = false;
   let oauthLoading = false;
   let registerLoading = false;
+  let showRegisterPasswordPolicy = false;
 
   $: redirectTo = $page.url.searchParams.get('redirect') || '/';
   $: oidc = data?.oidc;
   $: registrationEnabled = Boolean(data?.registrationEnabled);
   $: emailPasswordDisabled = Boolean(data?.emailPasswordLoginDisabled);
-  $: registerPasswordRules = getPasswordPolicyRules(registerPassword);
+  $: registerPasswordRules = showRegisterPasswordPolicy
+    ? getFailedPasswordPolicyRules(registerPassword)
+    : [];
 
   const handleSignIn = async () => {
     error = '';
@@ -77,8 +84,10 @@
     const passwordError = validatePasswordStrength(registerPassword);
     if (passwordError) {
       error = passwordError;
+      showRegisterPasswordPolicy = true;
       return;
     }
+    showRegisterPasswordPolicy = false;
     if (registerPassword !== registerConfirmPassword) {
       error = 'Passwords do not match.';
       return;
@@ -105,6 +114,9 @@
 
     if (signUpError) {
       error = signUpError.message || 'Sign up failed.';
+      if (isPasswordPolicyError(error)) {
+        showRegisterPasswordPolicy = true;
+      }
     }
 
     if (!signUpError) {
@@ -112,6 +124,7 @@
       registerEmail = '';
       registerPassword = '';
       registerConfirmPassword = '';
+      showRegisterPasswordPolicy = false;
     }
 
     registerLoading = false;
@@ -175,6 +188,7 @@
       on:click={() => {
         mode = 'signin';
         error = '';
+        showRegisterPasswordPolicy = false;
       }}
     >
       Sign in
@@ -251,14 +265,16 @@
         type="password"
         bind:value={registerPassword}
         autocomplete="new-password"
-        aria-describedby="register-password-policy"
+        aria-describedby={registerPasswordRules.length ? 'register-password-policy' : undefined}
       />
     </div>
-    <ul id="register-password-policy" class="password-policy">
-      {#each registerPasswordRules as rule}
-        <li class:passed={rule.passed}>{rule.label}</li>
-      {/each}
-    </ul>
+    {#if registerPasswordRules.length}
+      <ul id="register-password-policy" class="password-policy password-policy--issues">
+        {#each registerPasswordRules as rule}
+          <li>{rule.label}</li>
+        {/each}
+      </ul>
+    {/if}
 
     <div class="field">
       <label for="register-password-confirm">Confirm password</label>

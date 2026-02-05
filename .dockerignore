@@ -1,5 +1,7 @@
 **/.git
 **/.DS_Store
+**/.gocache
+**/.gomodcache
 **/node_modules
 **/.svelte-kit
 **/dist
@@ -10,3 +12,4 @@
 **/*.sqlite3
 **/*.db
 **/data
+sample
