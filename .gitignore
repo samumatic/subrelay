@@ -3,6 +3,7 @@
 **/.svelte-kit/
 **/build/
 **/dist/
+**/.cache/
 *.log
 
 # Go

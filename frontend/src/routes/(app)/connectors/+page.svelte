@@ -6,7 +6,6 @@
   export let data;
 
   const apiBase = publicEnv.PUBLIC_API_BASE_URL || '/relay';
-  let connectors = data.connectors ?? [];
   let availability = {
     newpipe: data?.availability?.newpipe !== false,
     invidious: data?.availability?.invidious !== false,
@@ -43,11 +42,7 @@
     prune: false
   };
 
-  let openConfig = {
-    newpipe: false,
-    invidious: true,
-    tubeshelf: false
-  };
+  let activeConfig = null;
 
   $: configuredCount =
     Number(availability.newpipe && connectorConfig.newpipe.enabled) +
@@ -63,53 +58,6 @@
     );
   $: configurableCount =
     Number(availability.newpipe) + Number(availability.invidious) + Number(availability.tubeshelf);
-
-  $: connectorRows = connectors.map((connector) => {
-    if (connector.id === 'newpipe') {
-      if (!availability.newpipe) {
-        return {
-          ...connector,
-          status: 'disabled'
-        };
-      }
-      return {
-        ...connector,
-        status: connectorConfig.newpipe.enabled ? 'configured' : 'unconfigured'
-      };
-    }
-
-    if (connector.id === 'invidious') {
-      if (!availability.invidious) {
-        return {
-          ...connector,
-          status: 'disabled'
-        };
-      }
-      const configured =
-        connectorConfig.invidious.enabled && connectorConfig.invidious.instance.trim().length > 0;
-      return {
-        ...connector,
-        status: configured ? 'configured' : 'unconfigured'
-      };
-    }
-
-    if (connector.id === 'tubeshelf') {
-      if (!availability.tubeshelf) {
-        return {
-          ...connector,
-          status: 'disabled'
-        };
-      }
-      const configured =
-        connectorConfig.tubeshelf.enabled && connectorConfig.tubeshelf.endpoint.trim().length > 0;
-      return {
-        ...connector,
-        status: configured ? 'configured' : 'unconfigured'
-      };
-    }
-
-    return connector;
-  });
 
   const setNotice = (status, message) => {
     noticeStatus = status;
@@ -150,15 +98,7 @@
   const loadConnectorState = async () => {
     loading = true;
     try {
-      const [connectorsRes, userConnectorsRes] = await Promise.all([
-        fetch(`${apiBase}/api/connectors`),
-        fetch('/api/user/connectors')
-      ]);
-
-      if (connectorsRes.ok) {
-        const payload = await connectorsRes.json();
-        connectors = payload?.connectors ?? [];
-      }
+      const userConnectorsRes = await fetch('/api/user/connectors');
 
       if (userConnectorsRes.ok) {
         const payload = await userConnectorsRes.json();
@@ -296,10 +236,7 @@
   };
 
   const toggleConfig = (key) => {
-    openConfig = {
-      ...openConfig,
-      [key]: !openConfig[key]
-    };
+    activeConfig = activeConfig === key ? null : key;
   };
 
   onMount(loadConnectorState);
@@ -358,26 +295,10 @@
           on:click={() => toggleConfig('newpipe')}
           disabled={!availability.newpipe}
         >
-          {openConfig.newpipe ? 'Hide' : 'Configure'}
+          {activeConfig === 'newpipe' ? 'Close' : 'Configure'}
         </button>
       </div>
     </div>
-
-    {#if openConfig.newpipe}
-      <div class="card" style="margin: 0;">
-        {#if !availability.newpipe}
-          <div class="notice">This integration is disabled globally by an administrator.</div>
-        {:else}
-          <label class="toggle">
-            <div>
-              <strong>Enable NewPipe mobile uploads</strong>
-              <small>Shows the Mobile upload entry in your profile menu.</small>
-            </div>
-            <input type="checkbox" bind:checked={connectorConfig.newpipe.enabled} />
-          </label>
-        {/if}
-      </div>
-    {/if}
 
     <div class="list-item">
       <div class="list-item__meta">
@@ -406,75 +327,10 @@
           on:click={() => toggleConfig('invidious')}
           disabled={!availability.invidious}
         >
-          {openConfig.invidious ? 'Hide' : 'Configure'}
+          {activeConfig === 'invidious' ? 'Close' : 'Configure'}
         </button>
       </div>
     </div>
-
-    {#if openConfig.invidious}
-      <div class="card" style="margin: 0;">
-        {#if !availability.invidious}
-          <div class="notice">This integration is disabled globally by an administrator.</div>
-        {:else}
-          <div class="form-grid">
-            <label class="toggle">
-              <div>
-                <strong>Enable Invidious sync</strong>
-                <small>Allows pull/push operations for your account.</small>
-              </div>
-              <input type="checkbox" bind:checked={connectorConfig.invidious.enabled} />
-            </label>
-            <label class="field">
-              Invidious instance URL
-              <input
-                type="url"
-                bind:value={connectorConfig.invidious.instance}
-                placeholder="https://invidious.example"
-              />
-              <small class="helper">Used for your pull/push requests.</small>
-            </label>
-            <label class="field">
-              API token
-              <input type="password" bind:value={invidiousSync.token} placeholder="Paste Invidious auth token" />
-              <small class="helper">Not stored by SubRelay.</small>
-            </label>
-            <label class="toggle">
-              <div>
-                <strong>Replace canonical list on pull</strong>
-                <small>If disabled, only missing channels are added.</small>
-              </div>
-              <input type="checkbox" bind:checked={invidiousSync.replace} />
-            </label>
-            <label class="toggle">
-              <div>
-                <strong>Prune remote on push</strong>
-                <small>Remove channels from Invidious that are not in SubRelay.</small>
-              </div>
-              <input type="checkbox" bind:checked={invidiousSync.prune} />
-            </label>
-          </div>
-
-          <div class="section-actions">
-            <button
-              type="button"
-              class="btn primary"
-              on:click={runPull}
-              disabled={pullRunning || pushRunning || !connectorConfig.invidious.enabled || !availability.invidious}
-            >
-              {pullRunning ? 'Pulling…' : 'Pull from Invidious'}
-            </button>
-            <button
-              type="button"
-              class="btn ghost"
-              on:click={runPush}
-              disabled={pushRunning || pullRunning || !connectorConfig.invidious.enabled || !availability.invidious}
-            >
-              {pushRunning ? 'Pushing…' : 'Push to Invidious'}
-            </button>
-          </div>
-        {/if}
-      </div>
-    {/if}
 
     <div class="list-item">
       <div class="list-item__meta">
@@ -503,86 +359,122 @@
           on:click={() => toggleConfig('tubeshelf')}
           disabled={!availability.tubeshelf}
         >
-          {openConfig.tubeshelf ? 'Hide' : 'Configure'}
+          {activeConfig === 'tubeshelf' ? 'Close' : 'Configure'}
         </button>
       </div>
     </div>
-
-    {#if openConfig.tubeshelf}
-      <div class="card" style="margin: 0;">
-        {#if !availability.tubeshelf}
-          <div class="notice">This integration is disabled globally by an administrator.</div>
-        {:else}
-          <div class="form-grid">
-            <label class="toggle">
-              <div>
-                <strong>Enable TubeShelf sync</strong>
-                <small>Allows future pull/push operations for your account.</small>
-              </div>
-              <input type="checkbox" bind:checked={connectorConfig.tubeshelf.enabled} />
-            </label>
-            <label class="field">
-              TubeShelf endpoint URL
-              <input
-                type="url"
-                bind:value={connectorConfig.tubeshelf.endpoint}
-                placeholder="https://tubeshelf.example/api"
-              />
-              <small class="helper">Stored per user to support personal TubeShelf instances.</small>
-            </label>
-          </div>
-        {/if}
-      </div>
-    {/if}
   </div>
 </div>
 
-<div class="card">
-  <div class="section-header">
-    <div>
-      <h2>Connector directory</h2>
-      <p>All supported applications and sync capabilities.</p>
-    </div>
-  </div>
-
-  <div class="table">
-    {#if connectorRows.length === 0}
-      <div class="list-item">
-        <div class="list-item__meta">
-          <strong>No connectors registered.</strong>
-          <small>Try refreshing this page.</small>
-        </div>
-        <span class="badge">Empty</span>
-      </div>
-    {:else}
-      <div class="table-row" style="font-weight: 700;">
-        <header>Name</header>
-        <header>Capabilities</header>
-        <header>Status</header>
-        <header></header>
-      </div>
-      {#each connectorRows as connector}
-        <div class="table-row">
-          <div class="list-item__meta">
-            <strong>{connector.name}</strong>
-            <small>{connector.category}</small>
+{#if activeConfig}
+  <div class="card">
+    <span>Integration settings</span>
+    {#if activeConfig === 'newpipe'}
+      <h3>NewPipe mobile import</h3>
+      {#if !availability.newpipe}
+        <div class="notice">This integration is disabled globally by an administrator.</div>
+      {:else}
+        <label class="toggle">
+          <div>
+            <strong>Enable NewPipe mobile uploads</strong>
+            <small>Shows the Mobile upload entry in your profile menu.</small>
           </div>
-          <span class="pill">{connector.capabilities?.join(' · ')}</span>
-          <span class={`badge ${connector.status === 'configured' ? 'success' : 'secondary'}`}>
-            {connector.status}
-          </span>
-          <span class="helper">
-            {#if connector.id === 'newpipe' || connector.id === 'invidious' || connector.id === 'tubeshelf'}
-              Manage above
-            {:else}
-              Planned
-            {/if}
-          </span>
+          <input type="checkbox" bind:checked={connectorConfig.newpipe.enabled} />
+        </label>
+      {/if}
+    {/if}
+
+    {#if activeConfig === 'invidious'}
+      <h3>Invidious API sync</h3>
+      {#if !availability.invidious}
+        <div class="notice">This integration is disabled globally by an administrator.</div>
+      {:else}
+        <div class="form-grid">
+          <label class="toggle">
+            <div>
+              <strong>Enable Invidious sync</strong>
+              <small>Allows pull/push operations for your account.</small>
+            </div>
+            <input type="checkbox" bind:checked={connectorConfig.invidious.enabled} />
+          </label>
+          <label class="field">
+            Invidious instance URL
+            <input
+              type="url"
+              bind:value={connectorConfig.invidious.instance}
+              placeholder="https://invidious.example"
+            />
+            <small class="helper">Used for your pull/push requests.</small>
+          </label>
+          <label class="field">
+            API token
+            <input type="password" bind:value={invidiousSync.token} placeholder="Paste Invidious auth token" />
+            <small class="helper">Not stored by SubRelay.</small>
+          </label>
+          <label class="toggle">
+            <div>
+              <strong>Replace canonical list on pull</strong>
+              <small>If disabled, only missing channels are added.</small>
+            </div>
+            <input type="checkbox" bind:checked={invidiousSync.replace} />
+          </label>
+          <label class="toggle">
+            <div>
+              <strong>Prune remote on push</strong>
+              <small>Remove channels from Invidious that are not in SubRelay.</small>
+            </div>
+            <input type="checkbox" bind:checked={invidiousSync.prune} />
+          </label>
         </div>
-      {/each}
+
+        <div class="section-actions">
+          <button
+            type="button"
+            class="btn primary"
+            on:click={runPull}
+            disabled={pullRunning || pushRunning || !connectorConfig.invidious.enabled || !availability.invidious}
+          >
+            {pullRunning ? 'Pulling…' : 'Pull from Invidious'}
+          </button>
+          <button
+            type="button"
+            class="btn ghost"
+            on:click={runPush}
+            disabled={pushRunning || pullRunning || !connectorConfig.invidious.enabled || !availability.invidious}
+          >
+            {pushRunning ? 'Pushing…' : 'Push to Invidious'}
+          </button>
+        </div>
+      {/if}
+    {/if}
+
+    {#if activeConfig === 'tubeshelf'}
+      <h3>TubeShelf endpoint sync</h3>
+      {#if !availability.tubeshelf}
+        <div class="notice">This integration is disabled globally by an administrator.</div>
+      {:else}
+        <div class="form-grid">
+          <label class="toggle">
+            <div>
+              <strong>Enable TubeShelf sync</strong>
+              <small>Allows future pull/push operations for your account.</small>
+            </div>
+            <input type="checkbox" bind:checked={connectorConfig.tubeshelf.enabled} />
+          </label>
+          <label class="field">
+            TubeShelf endpoint URL
+            <input
+              type="url"
+              bind:value={connectorConfig.tubeshelf.endpoint}
+              placeholder="https://tubeshelf.example/api"
+            />
+            <small class="helper">Stored per user to support personal TubeShelf instances.</small>
+          </label>
+        </div>
+      {/if}
     {/if}
   </div>
-</div>
+{/if}
 
 {#if pullResult}
   <div class="card">
