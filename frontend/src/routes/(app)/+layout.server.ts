@@ -1,5 +1,10 @@
 import { redirect } from '@sveltejs/kit';
 import { isSetupRequired } from '$lib/auth';
+import { getUserConnectorSettings } from '$lib/user-connectors.server';
+import {
+  applyAvailabilityToUserConnectors,
+  loadIntegrationAvailability
+} from '$lib/integration-availability.server';
 
 export const load = async ({ locals, url }) => {
   if (await isSetupRequired()) {
@@ -11,7 +16,17 @@ export const load = async ({ locals, url }) => {
     throw redirect(303, `/login?redirect=${redirectTo}`);
   }
 
+  let connectorSettings = null;
+  const integrationAvailability = await loadIntegrationAvailability();
+  if (locals.user?.id) {
+    connectorSettings = await getUserConnectorSettings(locals.user.id)
+      .then((settings) => applyAvailabilityToUserConnectors(settings, integrationAvailability))
+      .catch(() => null);
+  }
+
   return {
-    user: locals.user
+    user: locals.user,
+    connectorSettings,
+    integrationAvailability
   };
 };

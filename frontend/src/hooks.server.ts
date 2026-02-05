@@ -1,10 +1,63 @@
 import { svelteKitHandler } from 'better-auth/svelte-kit';
 import { building } from '$app/environment';
-import { auth } from '$lib/auth';
+import { auth, isEmailPasswordLoginDisabled } from '$lib/auth';
 import { ensureUserManagementSchema, isUserDisabled } from '$lib/user-management.server';
+import { validatePasswordStrength } from '$lib/password-policy';
+import { ensureUserConnectorSchema } from '$lib/user-connectors.server';
+
+async function extractSignupPassword(request: Request) {
+  const contentType = request.headers.get('content-type') || '';
+  const clonedRequest = request.clone();
+
+  if (contentType.includes('application/json')) {
+    const body = (await clonedRequest.json().catch(() => null)) as { password?: unknown } | null;
+    return typeof body?.password === 'string' ? body.password : null;
+  }
+
+  if (
+    contentType.includes('application/x-www-form-urlencoded') ||
+    contentType.includes('multipart/form-data')
+  ) {
+    const form = await clonedRequest.formData().catch(() => null);
+    const password = form?.get('password');
+    return typeof password === 'string' ? password : null;
+  }
+
+  return null;
+}
 
 export async function handle({ event, resolve }) {
   await ensureUserManagementSchema();
+  await ensureUserConnectorSchema();
+
+  const isEmailSignupPath = event.url.pathname.startsWith('/api/auth/sign-up/email');
+  const emailPasswordDisabled = await isEmailPasswordLoginDisabled();
+  if (
+    emailPasswordDisabled &&
+    (event.url.pathname.startsWith('/api/auth/sign-in/email') ||
+      isEmailSignupPath)
+  ) {
+    return new Response(
+      JSON.stringify({
+        error: 'Email/password authentication is disabled. Use OIDC sign-in.'
+      }),
+      {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' }
+      }
+    );
+  }
+
+  if (isEmailSignupPath) {
+    const password = await extractSignupPassword(event.request);
+    const passwordError = password ? validatePasswordStrength(password) : 'Password is required.';
+    if (passwordError) {
+      return new Response(JSON.stringify({ error: passwordError }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+  }
 
   const session = await auth.api.getSession({
     headers: event.request.headers

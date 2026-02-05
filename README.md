@@ -29,8 +29,8 @@ APP_URL=http://localhost:5173
 
 ```bash
 # Create data directory with correct permissions
-mkdir -p data
-chown 1000:1000 data
+mkdir -p subrelay/data
+chown 1000:1000 subrelay/data
 
 docker compose up -d
 ```
@@ -42,3 +42,6 @@ openssl rand -base64 32
 
 4. Open:
 - App: `http://localhost:5173`
+
+All SubRelay data (auth, users, settings, subscriptions) is stored in one SQLite file:
+`/app/data/subrelay.sqlite`

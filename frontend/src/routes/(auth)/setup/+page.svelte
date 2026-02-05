@@ -1,6 +1,7 @@
 <script>
   import { authClient } from '$lib/auth-client';
   import { goto } from '$app/navigation';
+  import { getPasswordPolicyRules, validatePasswordStrength } from '$lib/password-policy';
 
   export let data;
 
@@ -12,12 +13,19 @@
   let loading = false;
 
   const redirectTo = data?.redirectTo || '/';
+  $: setupPasswordRules = getPasswordPolicyRules(password);
 
   const handleSetup = async () => {
     error = '';
 
     if (!name || !email || !password) {
       error = 'Please fill in all fields.';
+      return;
+    }
+
+    const passwordError = validatePasswordStrength(password);
+    if (passwordError) {
+      error = passwordError;
       return;
     }
 
@@ -67,29 +75,58 @@
       <div class="notice">{error}</div>
     {/if}
 
-    <div class="field">
-      <label for="name">Admin name</label>
-      <input id="name" type="text" bind:value={name} placeholder="Relay operator" autocomplete="name" />
-    </div>
+    <form class="form-grid" autocomplete="on" on:submit|preventDefault={handleSetup}>
+      <div class="field">
+        <label for="name">Admin name</label>
+        <input id="name" name="name" type="text" bind:value={name} placeholder="Relay operator" autocomplete="name" />
+      </div>
 
-    <div class="field">
-      <label for="email">Admin email</label>
-      <input id="email" type="email" bind:value={email} placeholder="you@example.com" autocomplete="email" />
-    </div>
+      <div class="field">
+        <label for="email">Admin email</label>
+        <input
+          id="email"
+          name="username"
+          type="email"
+          bind:value={email}
+          placeholder="you@example.com"
+          autocomplete="username"
+          autocapitalize="none"
+          spellcheck="false"
+        />
+      </div>
 
-    <div class="field">
-      <label for="password">Password</label>
-      <input id="password" type="password" bind:value={password} autocomplete="new-password" />
-    </div>
+      <div class="field">
+        <label for="password">Password</label>
+        <input
+          id="password"
+          name="new-password"
+          type="password"
+          bind:value={password}
+          autocomplete="new-password"
+          aria-describedby="setup-password-policy"
+        />
+      </div>
+      <ul id="setup-password-policy" class="password-policy">
+        {#each setupPasswordRules as rule}
+          <li class:passed={rule.passed}>{rule.label}</li>
+        {/each}
+      </ul>
 
-    <div class="field">
-      <label for="confirm">Confirm password</label>
-      <input id="confirm" type="password" bind:value={confirmPassword} autocomplete="new-password" />
-    </div>
+      <div class="field">
+        <label for="confirm">Confirm password</label>
+        <input
+          id="confirm"
+          name="new-password-confirm"
+          type="password"
+          bind:value={confirmPassword}
+          autocomplete="new-password"
+        />
+      </div>
 
-    <button type="button" class="btn primary" on:click={handleSetup} disabled={loading}>
-      {loading ? 'Creating admin...' : 'Create admin account'}
-    </button>
+      <button type="submit" class="btn primary" disabled={loading}>
+        {loading ? 'Creating admin...' : 'Create admin account'}
+      </button>
+    </form>
 
     <p class="helper">
       You can change auth providers later, but the admin account remains unique.

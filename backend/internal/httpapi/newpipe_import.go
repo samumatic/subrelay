@@ -77,6 +77,16 @@ func (s *Server) handleNewPipeImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	settings, err := s.loadSettings(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load settings"})
+		return
+	}
+	if !settings.EnableCompanionUploads {
+		writeJSON(w, http.StatusForbidden, map[string]string{"error": "newpipe integration is disabled by admin"})
+		return
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, maxNewPipeUploadSize)
 	if err := r.ParseMultipartForm(maxNewPipeUploadSize); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid multipart payload"})

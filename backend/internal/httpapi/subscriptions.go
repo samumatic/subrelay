@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -16,6 +17,10 @@ type subscriptionPayload struct {
 	Title     string `json:"title"`
 	ChannelID string `json:"channelId"`
 	Source    string `json:"source"`
+}
+
+type subscriptionRestorePayload struct {
+	VersionID int64 `json:"versionId"`
 }
 
 func (s *Server) handleSubscriptions(w http.ResponseWriter, r *http.Request) {
@@ -44,6 +49,93 @@ func (s *Server) handleSubscriptionByID(w http.ResponseWriter, r *http.Request) 
 	default:
 		w.WriteHeader(http.StatusMethodNotAllowed)
 	}
+}
+
+func (s *Server) handleSubscriptionHistory(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	path := strings.TrimPrefix(r.URL.Path, "/api/subscriptions/history")
+	path = strings.Trim(path, "/")
+	if path == "" {
+		versions, err := s.store.ListSubscriptionVersions(r.Context(), 200)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load subscription history"})
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]any{"versions": versions})
+		return
+	}
+
+	versionID, err := strconv.ParseInt(path, 10, 64)
+	if err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid version id"})
+		return
+	}
+
+	version, err := s.store.GetSubscriptionVersion(r.Context(), versionID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "subscription version not found"})
+		return
+	}
+
+	current, err := s.store.ListSubscriptions(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load current subscriptions"})
+		return
+	}
+
+	diff := computeSubscriptionDiff(current, version.Subscriptions)
+	writeJSON(w, http.StatusOK, map[string]any{
+		"version": version,
+		"diff":    diff,
+	})
+}
+
+func (s *Server) handleSubscriptionRestore(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+
+	var payload subscriptionRestorePayload
+	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
+		return
+	}
+	if payload.VersionID <= 0 {
+		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "versionId is required"})
+		return
+	}
+
+	version, err := s.store.GetSubscriptionVersion(r.Context(), payload.VersionID)
+	if err != nil {
+		writeJSON(w, http.StatusNotFound, map[string]string{"error": "subscription version not found"})
+		return
+	}
+
+	current, err := s.store.ListSubscriptions(r.Context())
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load current subscriptions"})
+		return
+	}
+
+	diff := computeSubscriptionDiff(current, version.Subscriptions)
+	if err := s.store.SaveSubscriptions(r.Context(), version.Subscriptions); err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to restore subscriptions"})
+		return
+	}
+
+	writeJSON(w, http.StatusOK, map[string]any{
+		"status":             "restored",
+		"restoredVersionId":  payload.VersionID,
+		"subscriptionCount":  len(version.Subscriptions),
+		"changesToApply":     diff.Summary,
+		"restoredAt":         time.Now().UTC(),
+		"restoredSampleSize": minInt(10, len(version.Subscriptions)),
+	})
 }
 
 func (s *Server) listSubscriptions(w http.ResponseWriter, r *http.Request) {
@@ -205,4 +297,11 @@ func newSubscriptionID() string {
 		return fmt.Sprintf("sub_%s", time.Now().UTC().Format("20060102T150405"))
 	}
 	return fmt.Sprintf("sub_%s_%s", time.Now().UTC().Format("20060102T150405"), hex.EncodeToString(random))
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
 }

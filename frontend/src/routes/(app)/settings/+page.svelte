@@ -3,6 +3,9 @@
   import { onMount } from 'svelte';
   import { browser } from '$app/environment';
   import { authClient } from '$lib/auth-client';
+  import ThemeToggle from '$lib/components/ThemeToggle.svelte';
+
+  export let data;
 
   const apiBase = publicEnv.PUBLIC_API_BASE_URL || '/relay';
 
@@ -12,9 +15,12 @@
     syncIntervalMinutes: 30,
     importRetentionDays: 30,
     autoMergeImports: false,
+    enableUserRegistration: false,
+    disableEmailPasswordLogin: false,
     enableCompanionUploads: true,
+    enableInvidiousSync: true,
+    enableTubeShelfSync: true,
     enableYouTubeImport: true,
-    invidiousInstance: '',
     tubeShelfEndpoint: '',
     notes: '',
     oidcEnabled: false,
@@ -37,6 +43,8 @@
   let userMessage = '';
   let creatingUser = false;
   let selfPasswordUpdating = false;
+  let selfStatus = 'idle';
+  let selfMessage = '';
   let newUser = {
     name: '',
     email: '',
@@ -51,6 +59,23 @@
   };
   const session = authClient.useSession();
   $: currentUserId = $session?.data?.user?.id || null;
+  $: currentUserEmail = $session?.data?.user?.email || 'user';
+  $: isAdmin = Boolean(data?.isAdmin);
+  const baseTabs = [{ id: 'account', label: 'Account & Security' }];
+  const adminTabs = [
+    { id: 'relay', label: 'Relay' },
+    { id: 'imports', label: 'Imports' },
+    { id: 'connectors', label: 'Integrations' },
+    { id: 'oidc', label: 'OIDC' },
+    { id: 'users', label: 'Users' }
+  ];
+  const adminConfigTabIDs = ['relay', 'imports', 'connectors', 'oidc'];
+  let activeTab = 'account';
+  $: tabs = isAdmin ? [...baseTabs, ...adminTabs] : baseTabs;
+  $: if (!tabs.find((tab) => tab.id === activeTab)) {
+    activeTab = tabs[0]?.id || 'account';
+  }
+  $: showConfigActions = isAdmin && adminConfigTabIDs.includes(activeTab);
 
   const normalizePayload = (payload) => ({
     ...defaults,
@@ -71,6 +96,9 @@
     settings.oidcDiscoveryUrl &&
     settings.oidcClientId &&
     settings.oidcClientSecret;
+  $: if (!settings.oidcEnabled && settings.disableEmailPasswordLogin) {
+    settings.disableEmailPasswordLogin = false;
+  }
 
   const loadSettings = async () => {
     status = 'loading';
@@ -290,13 +318,16 @@
   };
 
   const changeMyPassword = async () => {
-    userMessage = '';
+    selfMessage = '';
+    selfStatus = 'idle';
     if (!selfPassword.currentPassword || !selfPassword.newPassword || !selfPassword.confirmPassword) {
-      userMessage = 'Fill in all password fields.';
+      selfStatus = 'error';
+      selfMessage = 'Fill in all password fields.';
       return;
     }
     if (selfPassword.newPassword !== selfPassword.confirmPassword) {
-      userMessage = 'New passwords do not match.';
+      selfStatus = 'error';
+      selfMessage = 'New passwords do not match.';
       return;
     }
 
@@ -314,14 +345,16 @@
       if (!res.ok) {
         throw new Error(payload?.error || 'Failed to update password.');
       }
-      userMessage = 'Password updated. Other sessions were revoked.';
+      selfStatus = 'success';
+      selfMessage = 'Password updated. Other sessions were revoked.';
       selfPassword = {
         currentPassword: '',
         newPassword: '',
         confirmPassword: ''
       };
     } catch (error) {
-      userMessage = error?.message || 'Failed to update password.';
+      selfStatus = 'error';
+      selfMessage = error?.message || 'Failed to update password.';
     } finally {
       selfPasswordUpdating = false;
     }
@@ -354,7 +387,7 @@
     const { error } = await authClient.oauth2.link(
       {
         providerId,
-        callbackURL: '/admin?linked=1'
+        callbackURL: '/settings?linked=1'
       },
       {
         onError: (ctx) => {
@@ -372,31 +405,91 @@
   };
 
   onMount(() => {
-    loadSettings();
-    loadUsers();
+    if (isAdmin) {
+      loadSettings();
+      loadUsers();
+      return;
+    }
+    loading = false;
+    usersLoading = false;
   });
 </script>
 
 <div class="section-header">
   <div>
-    <h1>Admin Settings</h1>
-    <p>Configure relay defaults, import policies, and connector endpoints.</p>
+    <h1>Settings</h1>
+    <p>{isAdmin ? 'Manage personal and relay settings in one place.' : 'Manage your account security.'}</p>
   </div>
-  <div class="section-actions">
-    <button type="button" class="btn ghost" on:click={resetDefaults} disabled={loading || status === 'saving'}>
-      Reset defaults
-    </button>
-    <button type="button" class="btn primary" on:click={saveSettings} disabled={loading || status === 'saving'}>
-      {status === 'saving' ? 'Saving…' : 'Save changes'}
-    </button>
-  </div>
+  {#if showConfigActions}
+    <div class="section-actions">
+      <button type="button" class="btn ghost" on:click={resetDefaults} disabled={loading || status === 'saving'}>
+        Reset defaults
+      </button>
+      <button type="button" class="btn primary" on:click={saveSettings} disabled={loading || status === 'saving'}>
+        {status === 'saving' ? 'Saving…' : 'Save changes'}
+      </button>
+    </div>
+  {/if}
 </div>
 
-{#if message}
+<div class="settings-tabs" role="tablist" aria-label="Settings sections">
+  {#each tabs as tab}
+    <button
+      type="button"
+      role="tab"
+      class={`settings-tab ${activeTab === tab.id ? 'active' : ''}`}
+      aria-selected={activeTab === tab.id}
+      on:click={() => (activeTab = tab.id)}
+    >
+      {tab.label}
+    </button>
+  {/each}
+</div>
+
+{#if showConfigActions && message}
   <div class={`notice ${status === 'success' ? 'notice--success' : ''}`}>{message}</div>
 {/if}
 
-<div class="grid-2">
+{#if activeTab === 'account'}
+  <div class="card">
+    <span>Account</span>
+    <h3>Password & security</h3>
+    <p class="helper">Signed in as {currentUserEmail}. Updating your password revokes other active sessions.</p>
+    {#if selfMessage}
+      <div class={`notice ${selfStatus === 'success' ? 'notice--success' : ''}`}>{selfMessage}</div>
+    {/if}
+    <div class="user-create-grid">
+      <label class="field">
+        Current password
+        <input type="password" bind:value={selfPassword.currentPassword} autocomplete="current-password" />
+      </label>
+      <label class="field">
+        New password
+        <input type="password" bind:value={selfPassword.newPassword} autocomplete="new-password" />
+      </label>
+      <label class="field">
+        Confirm new password
+        <input type="password" bind:value={selfPassword.confirmPassword} autocomplete="new-password" />
+      </label>
+    </div>
+    <button type="button" class="btn primary" on:click={changeMyPassword} disabled={selfPasswordUpdating}>
+      {selfPasswordUpdating ? 'Updating…' : 'Change my password'}
+    </button>
+  </div>
+  <div class="card">
+    <span>Appearance</span>
+    <h3>Theme</h3>
+    <label class="toggle">
+      <div>
+        <strong>Light / dark mode</strong>
+        <small>Switch your interface theme.</small>
+      </div>
+      <ThemeToggle />
+    </label>
+  </div>
+{/if}
+
+{#if isAdmin && activeTab === 'relay'}
   <div class="card">
     <span>Relay</span>
     <h3>Core defaults</h3>
@@ -439,7 +532,9 @@
       </label>
     </div>
   </div>
+{/if}
 
+{#if isAdmin && activeTab === 'imports'}
   <div class="card">
     <span>Imports</span>
     <h3>Policy</h3>
@@ -453,23 +548,53 @@
       </label>
       <label class="toggle">
         <div>
-          <strong>Enable companion uploads</strong>
-          <small>Allow mobile uploads from the companion view.</small>
+          <strong>Allow user self-registration</strong>
+          <small>When off, only admins can create users from the Users tab.</small>
+        </div>
+        <input type="checkbox" bind:checked={settings.enableUserRegistration} />
+      </label>
+    </div>
+  </div>
+{/if}
+
+{#if isAdmin && activeTab === 'connectors'}
+  <div class="card">
+    <span>Integrations</span>
+    <h3>Global integration access</h3>
+    <div class="form-grid">
+      <label class="toggle">
+        <div>
+          <strong>Enable NewPipe integration</strong>
+          <small>Users can configure companion uploads when enabled.</small>
         </div>
         <input type="checkbox" bind:checked={settings.enableCompanionUploads} />
       </label>
       <label class="toggle">
         <div>
+          <strong>Enable Invidious integration</strong>
+          <small>Users can configure Invidious pull and push when enabled.</small>
+        </div>
+        <input type="checkbox" bind:checked={settings.enableInvidiousSync} />
+      </label>
+      <label class="toggle">
+        <div>
+          <strong>Enable TubeShelf integration</strong>
+          <small>Users can configure TubeShelf endpoint and sync settings when enabled.</small>
+        </div>
+        <input type="checkbox" bind:checked={settings.enableTubeShelfSync} />
+      </label>
+      <label class="toggle">
+        <div>
           <strong>Enable YouTube import</strong>
-          <small>Allow Takeout/OPML imports from YouTube.</small>
+          <small>Users can configure YouTube import when enabled.</small>
         </div>
         <input type="checkbox" bind:checked={settings.enableYouTubeImport} />
       </label>
     </div>
   </div>
-</div>
+{/if}
 
-<div class="grid-2">
+{#if isAdmin && activeTab === 'oidc'}
   <div class="card">
     <span>OIDC</span>
     <h3>Single sign-on</h3>
@@ -480,6 +605,17 @@
           <small>Allow the admin to log in via an external identity provider.</small>
         </div>
         <input type="checkbox" bind:checked={settings.oidcEnabled} />
+      </label>
+      <label class="toggle">
+        <div>
+          <strong>Disable email/password login</strong>
+          <small>Only applies while OIDC is enabled.</small>
+        </div>
+        <input
+          type="checkbox"
+          bind:checked={settings.disableEmailPasswordLogin}
+          disabled={!settings.oidcEnabled}
+        />
       </label>
       <label class="field">
         Provider ID
@@ -510,14 +646,30 @@
       </label>
       <label class="field">
         Client secret
-        <input type="password" bind:value={settings.oidcClientSecret} placeholder="••••••••" />
+        <input
+          type="password"
+          name="oidc-client-secret"
+          bind:value={settings.oidcClientSecret}
+          placeholder="••••••••"
+          autocomplete="off"
+          data-lpignore="true"
+          data-1p-ignore="true"
+          data-bwignore="true"
+        />
       </label>
       <label class="field">
         Scopes
         <input
           type="text"
+          name="oidc-scopes"
           bind:value={settings.oidcScopes}
           placeholder="openid email profile"
+          autocomplete="off"
+          autocapitalize="none"
+          spellcheck="false"
+          data-lpignore="true"
+          data-1p-ignore="true"
+          data-bwignore="true"
         />
         <small class="helper">Space or comma separated.</small>
       </label>
@@ -536,7 +688,7 @@
           <small>
             {callbackUrl
               ? callbackUrl
-              : 'Set the Base URL above to see the callback URL.'}
+              : 'Set the Base URL in Relay tab to see the callback URL.'}
           </small>
         </div>
         <span class="badge secondary">OIDC</span>
@@ -551,208 +703,150 @@
       {oidcLinking ? 'Linking…' : 'Link admin account'}
     </button>
   </div>
+{/if}
 
+{#if isAdmin && activeTab === 'users'}
   <div class="card">
-    <span>Connectors</span>
-    <h3>Default endpoints</h3>
-    <div class="form-grid">
+    <span>Users</span>
+    <h3>User management</h3>
+    <p class="helper">
+      Passwords are hashed and salted with a modern KDF before storage. Plaintext passwords are never persisted.
+    </p>
+
+    {#if userMessage}
+      <div class="notice">{userMessage}</div>
+    {/if}
+
+    <div class="user-create-grid">
       <label class="field">
-        Invidious instance
-        <input
-          type="url"
-          bind:value={settings.invidiousInstance}
-          placeholder="https://invidious.example"
-        />
-        <small class="helper">Preferred Invidious host for sync jobs.</small>
+        Name
+        <input type="text" bind:value={newUser.name} placeholder="Display name" />
       </label>
       <label class="field">
-        TubeShelf endpoint
-        <input
-          type="url"
-          bind:value={settings.tubeShelfEndpoint}
-          placeholder="https://tubeshelf.example/api"
-        />
-        <small class="helper">Used for TubeShelf bidirectional sync.</small>
+        Email
+        <input type="email" bind:value={newUser.email} placeholder="user@example.com" />
+      </label>
+      <label class="field">
+        Initial password
+        <input type="password" bind:value={newUser.password} placeholder="Strong password" />
+        <small class="helper">12+ chars including upper/lowercase, number, and symbol.</small>
+      </label>
+      <label class="field">
+        Role
+        <select bind:value={newUser.role}>
+          <option value="user">User</option>
+          <option value="admin">Admin</option>
+        </select>
       </label>
     </div>
-  </div>
+    <button type="button" class="btn primary" on:click={createUser} disabled={creatingUser}>
+      {creatingUser ? 'Creating…' : 'Create user'}
+    </button>
 
-  <div class="card">
-    <span>Notes</span>
-    <h3>Admin handoff</h3>
-    <div class="form-grid">
-      <label class="field">
-        Change log / runbook
-        <textarea bind:value={settings.notes} placeholder="Write operational notes here."></textarea>
-        <small class="helper">Stored with the admin settings file.</small>
-      </label>
-    </div>
-  </div>
-</div>
-
-<div class="card">
-  <span>Users</span>
-  <h3>User management</h3>
-  <p class="helper">
-    Passwords are hashed and salted with a modern KDF before storage. Plaintext passwords are never persisted.
-  </p>
-
-  {#if userMessage}
-    <div class="notice">{userMessage}</div>
-  {/if}
-
-  <div class="user-create-grid">
-    <label class="field">
-      Name
-      <input type="text" bind:value={newUser.name} placeholder="Display name" />
-    </label>
-    <label class="field">
-      Email
-      <input type="email" bind:value={newUser.email} placeholder="user@example.com" />
-    </label>
-    <label class="field">
-      Initial password
-      <input type="password" bind:value={newUser.password} placeholder="Strong password" />
-      <small class="helper">12+ chars including upper/lowercase, number, and symbol.</small>
-    </label>
-    <label class="field">
-      Role
-      <select bind:value={newUser.role}>
-        <option value="user">User</option>
-        <option value="admin">Admin</option>
-      </select>
-    </label>
-  </div>
-  <button type="button" class="btn primary" on:click={createUser} disabled={creatingUser}>
-    {creatingUser ? 'Creating…' : 'Create user'}
-  </button>
-
-  {#if usersLoading}
-    <div class="list">
-      <div class="list-item">
-        <div class="list-item__meta">
-          <strong>Loading users…</strong>
-          <small>Fetching accounts and sessions.</small>
+    {#if usersLoading}
+      <div class="list">
+        <div class="list-item">
+          <div class="list-item__meta">
+            <strong>Loading users…</strong>
+            <small>Fetching accounts and sessions.</small>
+          </div>
         </div>
       </div>
-    </div>
-  {:else if users.length === 0}
-    <div class="list">
-      <div class="list-item">
-        <div class="list-item__meta">
-          <strong>No users found.</strong>
-          <small>Create the admin account to continue.</small>
+    {:else if users.length === 0}
+      <div class="list">
+        <div class="list-item">
+          <div class="list-item__meta">
+            <strong>No users found.</strong>
+            <small>Create the admin account to continue.</small>
+          </div>
         </div>
       </div>
-    </div>
-  {:else}
-    <div class="user-list">
-      {#each users as user}
-        <div class="user-card">
-          <div class="user-card__header">
-            <div>
-              <strong>{user.name || user.email}</strong>
-              <small>{user.email}</small>
-            </div>
-            <div class="user-header-actions">
-              <span class={`badge ${user.role === 'admin' ? 'secondary' : ''}`}>{user.role}</span>
-              {#if user.disabled}
-                <span class="badge">Disabled</span>
-              {/if}
-            </div>
-          </div>
-          <div class="user-meta">
-            <span>Created: {formatDate(user.createdAt)}</span>
-            <span>Updated: {formatDate(user.updatedAt)}</span>
-            <span>{user.sessions?.length ?? 0} sessions</span>
-          </div>
-          <div class="user-actions">
-            <button
-              type="button"
-              class="btn muted"
-              on:click={() => setRole(user.id, user.role === 'admin' ? 'user' : 'admin')}
-              disabled={user.id === currentUserId}
-            >
-              {user.role === 'admin' ? 'Demote to user' : 'Promote to admin'}
-            </button>
-            <button
-              type="button"
-              class="btn muted"
-              on:click={() => toggleDisabled(user)}
-              disabled={user.id === currentUserId}
-            >
-              {user.disabled ? 'Enable account' : 'Disable account'}
-            </button>
-            <button type="button" class="btn ghost" on:click={() => revokeSessions(user.id)}>
-              Revoke sessions
-            </button>
-            <button
-              type="button"
-              class="btn muted"
-              on:click={() => deleteUser(user.id)}
-              disabled={user.id === currentUserId}
-            >
-              Delete user
-            </button>
-          </div>
-          <div class="user-reset-grid">
-            <label class="field">
-              Reset password
-              <input
-                type="password"
-                value={resetDrafts[user.id] || ''}
-                on:input={(event) =>
-                  (resetDrafts = { ...resetDrafts, [user.id]: event.currentTarget.value })}
-                placeholder="New password"
-              />
-            </label>
-            <button type="button" class="btn ghost" on:click={() => resetPassword(user.id)}>
-              Reset password
-            </button>
-          </div>
-          <div class="account-grid">
-            {#each user.accounts ?? [] as account}
-              <div class="account-card">
-                <div class="account-meta">
-                  <strong>{providerLabel(account.providerId)}</strong>
-                  <small>{account.accountId}</small>
-                </div>
-                <button
-                  type="button"
-                  class="btn muted"
-                  on:click={() => unlinkAccount(user.id, account.id)}
-                  disabled={(user.accounts?.length ?? 0) <= 1}
-                >
-                  Unlink
-                </button>
+    {:else}
+      <div class="user-list">
+        {#each users as user}
+          <div class="user-card">
+            <div class="user-card__header">
+              <div>
+                <strong>{user.name || user.email}</strong>
+                <small>{user.email}</small>
               </div>
-            {/each}
+              <div class="user-header-actions">
+                <span class={`badge ${user.role === 'admin' ? 'secondary' : ''}`}>{user.role}</span>
+                {#if user.disabled}
+                  <span class="badge">Disabled</span>
+                {/if}
+              </div>
+            </div>
+            <div class="user-meta">
+              <span>Created: {formatDate(user.createdAt)}</span>
+              <span>Updated: {formatDate(user.updatedAt)}</span>
+              <span>{user.sessions?.length ?? 0} sessions</span>
+            </div>
+            <div class="user-actions">
+              <button
+                type="button"
+                class="btn muted"
+                on:click={() => setRole(user.id, user.role === 'admin' ? 'user' : 'admin')}
+                disabled={user.id === currentUserId}
+              >
+                {user.role === 'admin' ? 'Demote to user' : 'Promote to admin'}
+              </button>
+              <button
+                type="button"
+                class="btn muted"
+                on:click={() => toggleDisabled(user)}
+                disabled={user.id === currentUserId}
+              >
+                {user.disabled ? 'Enable account' : 'Disable account'}
+              </button>
+              <button type="button" class="btn ghost" on:click={() => revokeSessions(user.id)}>
+                Revoke sessions
+              </button>
+              <button
+                type="button"
+                class="btn muted"
+                on:click={() => deleteUser(user.id)}
+                disabled={user.id === currentUserId}
+              >
+                Delete user
+              </button>
+            </div>
+            <div class="user-reset-grid">
+              <label class="field">
+                Reset password
+                <input
+                  type="password"
+                  value={resetDrafts[user.id] || ''}
+                  on:input={(event) =>
+                    (resetDrafts = { ...resetDrafts, [user.id]: event.currentTarget.value })}
+                  placeholder="New password"
+                />
+              </label>
+              <button type="button" class="btn ghost" on:click={() => resetPassword(user.id)}>
+                Reset password
+              </button>
+            </div>
+            <div class="account-grid">
+              {#each user.accounts ?? [] as account}
+                <div class="account-card">
+                  <div class="account-meta">
+                    <strong>{providerLabel(account.providerId)}</strong>
+                    <small>{account.accountId}</small>
+                  </div>
+                  <button
+                    type="button"
+                    class="btn muted"
+                    on:click={() => unlinkAccount(user.id, account.id)}
+                    disabled={(user.accounts?.length ?? 0) <= 1}
+                  >
+                    Unlink
+                  </button>
+                </div>
+              {/each}
+            </div>
           </div>
-        </div>
-      {/each}
-    </div>
-  {/if}
-</div>
-
-<div class="card">
-  <span>Security</span>
-  <h3>Change your password</h3>
-  <p class="helper">Updates your password and revokes all your other active sessions.</p>
-  <div class="user-create-grid">
-    <label class="field">
-      Current password
-      <input type="password" bind:value={selfPassword.currentPassword} />
-    </label>
-    <label class="field">
-      New password
-      <input type="password" bind:value={selfPassword.newPassword} />
-    </label>
-    <label class="field">
-      Confirm new password
-      <input type="password" bind:value={selfPassword.confirmPassword} />
-    </label>
+        {/each}
+      </div>
+    {/if}
   </div>
-  <button type="button" class="btn primary" on:click={changeMyPassword} disabled={selfPasswordUpdating}>
-    {selfPasswordUpdating ? 'Updating…' : 'Change my password'}
-  </button>
-</div>
+{/if}

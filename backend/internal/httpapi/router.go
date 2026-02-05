@@ -37,8 +37,14 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/admin/settings", s.handleAdminSettings)
 	mux.HandleFunc("/api/admin/settings/", s.handleAdminSettings)
 	mux.HandleFunc("/api/subscriptions", s.handleSubscriptions)
+	mux.HandleFunc("/api/subscriptions/history", s.handleSubscriptionHistory)
+	mux.HandleFunc("/api/subscriptions/history/", s.handleSubscriptionHistory)
+	mux.HandleFunc("/api/subscriptions/restore", s.handleSubscriptionRestore)
 	mux.HandleFunc("/api/subscriptions/", s.handleSubscriptionByID)
 	mux.HandleFunc("/api/imports/newpipe", s.handleNewPipeImport)
+	mux.HandleFunc("/api/connectors/invidious/status", s.handleInvidiousStatus)
+	mux.HandleFunc("/api/connectors/invidious/pull", s.handleInvidiousPull)
+	mux.HandleFunc("/api/connectors/invidious/push", s.handleInvidiousPush)
 
 	return withCORS(mux)
 }
@@ -58,13 +64,43 @@ func (s *Server) handleHealth(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
 }
 
-func (s *Server) handleConnectors(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) handleConnectors(w http.ResponseWriter, r *http.Request) {
+	settings, err := s.loadSettings(r.Context())
+	if err != nil {
+		settings = model.AppSettings{
+			EnableCompanionUploads: true,
+			EnableInvidiousSync:    true,
+			EnableTubeShelfSync:    true,
+			EnableYouTubeImport:    true,
+		}
+	}
+
+	newPipeStatus := "available"
+	if !settings.EnableCompanionUploads {
+		newPipeStatus = "disabled"
+	}
+
+	invidiousStatus := "available"
+	if !settings.EnableInvidiousSync {
+		invidiousStatus = "disabled"
+	}
+
+	tubeShelfStatus := "available"
+	if !settings.EnableTubeShelfSync {
+		tubeShelfStatus = "disabled"
+	}
+
+	youTubeStatus := "planned"
+	if !settings.EnableYouTubeImport {
+		youTubeStatus = "disabled"
+	}
+
 	connectors := []model.Connector{
 		{ID: "freetube", Name: "FreeTube", Category: "frontend", Capabilities: []string{"import", "export"}, Status: "planned"},
-		{ID: "invidious", Name: "Invidious", Category: "frontend", Capabilities: []string{"import", "export"}, Status: "planned"},
-		{ID: "newpipe", Name: "NewPipe", Category: "frontend", Capabilities: []string{"import", "export"}, Status: "planned"},
-		{ID: "tubeshelf", Name: "TubeShelf", Category: "frontend", Capabilities: []string{"import", "export"}, Status: "planned"},
-		{ID: "youtube", Name: "YouTube", Category: "import", Capabilities: []string{"import"}, Status: "planned"},
+		{ID: "invidious", Name: "Invidious", Category: "frontend", Capabilities: []string{"pull", "push"}, Status: invidiousStatus},
+		{ID: "newpipe", Name: "NewPipe", Category: "frontend", Capabilities: []string{"import", "export"}, Status: newPipeStatus},
+		{ID: "tubeshelf", Name: "TubeShelf", Category: "frontend", Capabilities: []string{"import", "export"}, Status: tubeShelfStatus},
+		{ID: "youtube", Name: "YouTube", Category: "import", Capabilities: []string{"import"}, Status: youTubeStatus},
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{

@@ -1,5 +1,6 @@
 <script>
   import { env as publicEnv } from '$env/dynamic/public';
+  export let data;
 
   let file;
   let status = 'idle';
@@ -56,70 +57,83 @@
   <p>Use this screen as your quick phone bridge to SubRelay.</p>
 </div>
 
-<div class="companion-panel">
-  <ol class="companion-steps">
-    <li class="companion-step">
-      <span class="step-index">1</span>
-      <div class="step-body">
-        <strong>Export database</strong>
-        <small>NewPipe → Settings → Backup and restore → Export database</small>
-      </div>
-    </li>
-    <li class="companion-step">
-      <span class="step-index">2</span>
-      <div class="step-body">
-        <strong>Select the ZIP</strong>
-        <small>Pick the newest file in Downloads</small>
-      </div>
-    </li>
-    <li class="companion-step">
-      <span class="step-index">3</span>
-      <div class="step-body">
-        <strong>Upload to SubRelay</strong>
-        <small>We merge into the canonical list</small>
-      </div>
-    </li>
-  </ol>
-
-  <label class="upload-label">
-    <input
-      class="upload-input"
-      type="file"
-      accept="application/zip,application/x-zip-compressed,.zip,.db,application/json,.json"
-      on:change={handlePick}
-    />
-    <span class="upload-title">{file ? file.name : 'Tap to choose NewPipe export'}</span>
-    <span class="upload-sub">ZIP database (preferred) or JSON subscriptions.</span>
-  </label>
-
-  <button type="button" class="btn primary wide" on:click={handleUpload} disabled={status === 'uploading'}>
-    {status === 'uploading' ? 'Uploading…' : 'Upload'}
-  </button>
-
-  {#if message}
-    <div class={`notice ${status === 'success' ? 'notice--success' : ''}`}>{message}</div>
-  {/if}
-
-  {#if details}
-    <div class="companion-summary">
-      <div>
-        <strong>{details.fileName}</strong>
-        <small>{details.size} bytes · {details.status}</small>
-        {#if details.subscriptionCount !== undefined}
-          <small>
-            {details.subscriptionCount} subscriptions · {Object.keys(details.tableCounts ?? {}).length} tables
-          </small>
-        {/if}
-        {#if details.diff?.summary}
-          <small>
-            +{details.diff.summary.added} ·
-            -{details.diff.summary.removed} ·
-            ={details.diff.summary.unchanged} ·
-            ~{details.diff.summary.updated}
-          </small>
-        {/if}
-      </div>
-      <span class="badge success">Received</span>
+{#if !data?.newpipeEnabled}
+  <div class="companion-panel">
+    <div class="notice">
+      {#if !data?.newpipeAvailable}
+        NewPipe integration is currently disabled by an administrator.
+      {:else}
+        NewPipe upload is currently disabled for your account. Enable it in Integrations first.
+      {/if}
     </div>
-  {/if}
-</div>
+    <a class="btn ghost wide" href="/connectors">Open Integrations</a>
+  </div>
+{:else}
+  <div class="companion-panel">
+    <ol class="companion-steps">
+      <li class="companion-step">
+        <span class="step-index">1</span>
+        <div class="step-body">
+          <strong>Export database</strong>
+          <small>NewPipe → Settings → Backup and restore → Export database</small>
+        </div>
+      </li>
+      <li class="companion-step">
+        <span class="step-index">2</span>
+        <div class="step-body">
+          <strong>Select the ZIP</strong>
+          <small>Pick the newest file in Downloads</small>
+        </div>
+      </li>
+      <li class="companion-step">
+        <span class="step-index">3</span>
+        <div class="step-body">
+          <strong>Upload to SubRelay</strong>
+          <small>We merge into the canonical list</small>
+        </div>
+      </li>
+    </ol>
+
+    <label class="upload-label">
+      <input
+        class="upload-input"
+        type="file"
+        accept="application/zip,application/x-zip-compressed,.zip,.db,application/json,.json"
+        on:change={handlePick}
+      />
+      <span class="upload-title">{file ? file.name : 'Tap to choose NewPipe export'}</span>
+      <span class="upload-sub">ZIP database (preferred) or JSON subscriptions.</span>
+    </label>
+
+    <button type="button" class="btn primary wide" on:click={handleUpload} disabled={status === 'uploading'}>
+      {status === 'uploading' ? 'Uploading…' : 'Upload'}
+    </button>
+
+    {#if message}
+      <div class={`notice ${status === 'success' ? 'notice--success' : ''}`}>{message}</div>
+    {/if}
+
+    {#if details}
+      <div class="companion-summary">
+        <div>
+          <strong>{details.fileName}</strong>
+          <small>{details.size} bytes · {details.status}</small>
+          {#if details.subscriptionCount !== undefined}
+            <small>
+              {details.subscriptionCount} subscriptions · {Object.keys(details.tableCounts ?? {}).length} tables
+            </small>
+          {/if}
+          {#if details.diff?.summary}
+            <small>
+              +{details.diff.summary.added} ·
+              -{details.diff.summary.removed} ·
+              ={details.diff.summary.unchanged} ·
+              ~{details.diff.summary.updated}
+            </small>
+          {/if}
+        </div>
+        <span class="badge success">Received</span>
+      </div>
+    {/if}
+  </div>
+{/if}

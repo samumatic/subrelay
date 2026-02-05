@@ -11,7 +11,7 @@ import (
 	"time"
 
 	"github.com/samumatic/subrelay/backend/internal/httpapi"
-	filestore "github.com/samumatic/subrelay/backend/internal/store/file"
+	sqlitestore "github.com/samumatic/subrelay/backend/internal/store/sqlite"
 )
 
 func main() {
@@ -24,11 +24,16 @@ func main() {
 	if dataDir == "" {
 		dataDir = "data"
 	}
-	subscriptionsPath := filepath.Join(dataDir, "subscriptions.json")
+	dbPath := filepath.Join(dataDir, "subrelay.sqlite")
+
+	store, err := sqlitestore.New(dbPath)
+	if err != nil {
+		log.Fatalf("failed to initialize sqlite store: %v", err)
+	}
 
 	server := &http.Server{
 		Addr:              ":" + port,
-		Handler:           httpapi.NewServer(filestore.New(subscriptionsPath), httpapi.Config{DataDir: dataDir}).Routes(),
+		Handler:           httpapi.NewServer(store, httpapi.Config{DataDir: dataDir}).Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

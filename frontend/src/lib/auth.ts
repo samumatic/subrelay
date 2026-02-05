@@ -10,7 +10,7 @@ import { env as privateEnv } from '$env/dynamic/private';
 import { buildOidcProviderConfig } from '$lib/admin-settings.server';
 
 const dataDir = privateEnv.SUBRELAY_DATA_DIR || 'data';
-const database = await createDatabase(join(dataDir, 'auth.sqlite'));
+const database = await createDatabase(join(dataDir, 'subrelay.sqlite'));
 
 async function createDatabase(path: string) {
   await mkdir(dirname(path), { recursive: true });
@@ -18,11 +18,19 @@ async function createDatabase(path: string) {
 
   if (isBun) {
     const { Database } = await import('bun:sqlite');
-    return new Database(path);
+    const db = new Database(path);
+    db.exec('PRAGMA foreign_keys = ON');
+    db.exec('PRAGMA busy_timeout = 5000');
+    db.exec('PRAGMA journal_mode = WAL');
+    return db;
   }
 
   const { DatabaseSync } = await import('node:sqlite');
-  return new DatabaseSync(path);
+  const db = new DatabaseSync(path);
+  db.exec('PRAGMA foreign_keys = ON');
+  db.exec('PRAGMA busy_timeout = 5000');
+  db.exec('PRAGMA journal_mode = WAL');
+  return db;
 }
 
 function querySingle(sql: string) {
@@ -48,6 +56,30 @@ export async function getUserCount() {
     return Number(row?.count ?? 0);
   } catch {
     return 0;
+  }
+}
+
+export async function isUserRegistrationEnabled() {
+  try {
+    const row = querySingle(
+      'SELECT enable_user_registration as enabled FROM subrelay_settings WHERE id = 1'
+    ) as { enabled?: number } | null;
+    return Number(row?.enabled ?? 0) === 1;
+  } catch {
+    return false;
+  }
+}
+
+export async function isEmailPasswordLoginDisabled() {
+  try {
+    const row = querySingle(
+      'SELECT oidc_enabled as oidcEnabled, disable_email_password_login as disabled FROM subrelay_settings WHERE id = 1'
+    ) as { oidcEnabled?: number; disabled?: number } | null;
+    const oidcEnabled = Number(row?.oidcEnabled ?? 0) === 1;
+    const disabled = Number(row?.disabled ?? 0) === 1;
+    return oidcEnabled && disabled;
+  } catch {
+    return false;
   }
 }
 
@@ -85,9 +117,14 @@ const authConfig = {
       create: {
         async before(user) {
           const count = await getUserCount();
-          if (count > 0) {
+          if (count === 0) {
+            return { data: user };
+          }
+
+          const registrationEnabled = await isUserRegistrationEnabled();
+          if (!registrationEnabled) {
             throw new APIError('FORBIDDEN', {
-              message: 'Admin account already created. Sign-ups are disabled.'
+              message: 'User registration is disabled by the administrator.'
             });
           }
 

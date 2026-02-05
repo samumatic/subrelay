@@ -1,6 +1,6 @@
 import { env as privateEnv } from '$env/dynamic/private';
 import { mkdir } from 'node:fs/promises';
-import { dirname } from 'node:path';
+import { dirname, join } from 'node:path';
 
 type DbStatement = {
   all: (...params: unknown[]) => unknown[];
@@ -24,7 +24,8 @@ export function getAuthDb(): Promise<AuthDb> {
 }
 
 async function createAuthDb(): Promise<AuthDb> {
-  const dbPath = privateEnv.BETTER_AUTH_DB_PATH || 'data/auth.sqlite';
+  const dataDir = privateEnv.SUBRELAY_DATA_DIR || 'data';
+  const dbPath = join(dataDir, 'subrelay.sqlite');
   await mkdir(dirname(dbPath), { recursive: true });
   const isBun = typeof Bun !== 'undefined';
 
@@ -33,6 +34,8 @@ async function createAuthDb(): Promise<AuthDb> {
     const db = new Database(dbPath);
     const wrapper = createWrapper((sql) => db.query(sql));
     wrapper.run('PRAGMA foreign_keys = ON');
+    wrapper.run('PRAGMA busy_timeout = 5000');
+    wrapper.run('PRAGMA journal_mode = WAL');
     return wrapper;
   }
 
@@ -40,6 +43,8 @@ async function createAuthDb(): Promise<AuthDb> {
   const db = new DatabaseSync(dbPath);
   const wrapper = createWrapper((sql) => db.prepare(sql));
   wrapper.run('PRAGMA foreign_keys = ON');
+  wrapper.run('PRAGMA busy_timeout = 5000');
+  wrapper.run('PRAGMA journal_mode = WAL');
   return wrapper;
 }
 

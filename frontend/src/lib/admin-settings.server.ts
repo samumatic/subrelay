@@ -6,9 +6,12 @@ export type AdminSettings = {
   syncIntervalMinutes?: number;
   importRetentionDays?: number;
   autoMergeImports?: boolean;
+  enableUserRegistration?: boolean;
+  disableEmailPasswordLogin?: boolean;
   enableCompanionUploads?: boolean;
+  enableInvidiousSync?: boolean;
+  enableTubeShelfSync?: boolean;
   enableYouTubeImport?: boolean;
-  invidiousInstance?: string;
   tubeShelfEndpoint?: string;
   notes?: string;
   oidcEnabled?: boolean;

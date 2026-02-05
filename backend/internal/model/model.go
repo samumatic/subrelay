@@ -18,6 +18,17 @@ type Subscription struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+type SubscriptionVersionSummary struct {
+	ID                int64     `json:"id"`
+	CreatedAt         time.Time `json:"createdAt"`
+	SubscriptionCount int       `json:"subscriptionCount"`
+}
+
+type SubscriptionVersion struct {
+	SubscriptionVersionSummary
+	Subscriptions []Subscription `json:"subscriptions"`
+}
+
 type SyncPreview struct {
 	Additions int `json:"additions"`
 	Updates   int `json:"updates"`
@@ -25,22 +36,26 @@ type SyncPreview struct {
 }
 
 type AppSettings struct {
-	BaseURL                string `json:"baseUrl"`
-	Timezone               string `json:"timezone"`
-	SyncIntervalMinutes    int    `json:"syncIntervalMinutes"`
-	ImportRetentionDays    int    `json:"importRetentionDays"`
-	AutoMergeImports       bool   `json:"autoMergeImports"`
-	EnableCompanionUploads bool   `json:"enableCompanionUploads"`
-	EnableYouTubeImport    bool   `json:"enableYouTubeImport"`
-	InvidiousInstance      string `json:"invidiousInstance"`
-	TubeShelfEndpoint      string `json:"tubeShelfEndpoint"`
-	Notes                  string `json:"notes"`
-	OidcEnabled            bool   `json:"oidcEnabled"`
-	OidcProviderId         string `json:"oidcProviderId"`
-	OidcProviderName       string `json:"oidcProviderName"`
-	OidcDiscoveryUrl       string `json:"oidcDiscoveryUrl"`
-	OidcClientId           string `json:"oidcClientId"`
-	OidcClientSecret       string `json:"oidcClientSecret"`
-	OidcScopes             string `json:"oidcScopes"`
-	OidcPkce               bool   `json:"oidcPkce"`
+	BaseURL                   string `json:"baseUrl"`
+	Timezone                  string `json:"timezone"`
+	SyncIntervalMinutes       int    `json:"syncIntervalMinutes"`
+	ImportRetentionDays       int    `json:"importRetentionDays"`
+	AutoMergeImports          bool   `json:"autoMergeImports"`
+	EnableUserRegistration    bool   `json:"enableUserRegistration"`
+	DisableEmailPasswordLogin bool   `json:"disableEmailPasswordLogin"`
+	EnableCompanionUploads    bool   `json:"enableCompanionUploads"`
+	EnableInvidiousSync       bool   `json:"enableInvidiousSync"`
+	EnableTubeShelfSync       bool   `json:"enableTubeShelfSync"`
+	EnableYouTubeImport       bool   `json:"enableYouTubeImport"`
+	InvidiousInstance         string `json:"invidiousInstance"`
+	TubeShelfEndpoint         string `json:"tubeShelfEndpoint"`
+	Notes                     string `json:"notes"`
+	OidcEnabled               bool   `json:"oidcEnabled"`
+	OidcProviderId            string `json:"oidcProviderId"`
+	OidcProviderName          string `json:"oidcProviderName"`
+	OidcDiscoveryUrl          string `json:"oidcDiscoveryUrl"`
+	OidcClientId              string `json:"oidcClientId"`
+	OidcClientSecret          string `json:"oidcClientSecret"`
+	OidcScopes                string `json:"oidcScopes"`
+	OidcPkce                  bool   `json:"oidcPkce"`
 }

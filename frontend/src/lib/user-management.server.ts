@@ -1,9 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
 import { getAuthDb } from '$lib/auth-db.server';
-
-export const PASSWORD_MIN_LENGTH = 12;
-export const PASSWORD_MAX_LENGTH = 128;
+import { validatePasswordStrength } from '$lib/password-policy';
 
 export type UserRole = 'admin' | 'user';
 
@@ -42,28 +40,6 @@ type SessionRow = {
   ipAddress: string | null;
   userAgent: string | null;
 };
-
-export function validatePasswordStrength(password: string): string | null {
-  if (password.length < PASSWORD_MIN_LENGTH) {
-    return `Password must be at least ${PASSWORD_MIN_LENGTH} characters.`;
-  }
-  if (password.length > PASSWORD_MAX_LENGTH) {
-    return `Password must be at most ${PASSWORD_MAX_LENGTH} characters.`;
-  }
-  if (!/[a-z]/.test(password)) {
-    return 'Password must include a lowercase letter.';
-  }
-  if (!/[A-Z]/.test(password)) {
-    return 'Password must include an uppercase letter.';
-  }
-  if (!/[0-9]/.test(password)) {
-    return 'Password must include a number.';
-  }
-  if (!/[^A-Za-z0-9]/.test(password)) {
-    return 'Password must include a symbol.';
-  }
-  return null;
-}
 
 export async function ensureUserManagementSchema() {
   const db = await getAuthDb();

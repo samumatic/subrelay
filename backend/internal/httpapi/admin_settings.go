@@ -1,24 +1,20 @@
 package httpapi
 
 import (
+	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/samumatic/subrelay/backend/internal/model"
 )
 
-const settingsFileName = "settings.json"
-
 func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
-		settings, err := s.loadSettings()
+		settings, err := s.loadSettings(r.Context())
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
 			return
@@ -35,7 +31,7 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": err.Error()})
 			return
 		}
-		if err := s.saveSettings(settings); err != nil {
+		if err := s.saveSettings(r.Context(), settings); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to store settings"})
 			return
 		}
@@ -45,23 +41,10 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (s *Server) loadSettings() (model.AppSettings, error) {
-	settings := defaultSettings()
-	path := s.settingsPath()
-
-	data, err := os.ReadFile(path)
+func (s *Server) loadSettings(ctx context.Context) (model.AppSettings, error) {
+	settings, err := s.store.LoadSettings(ctx)
 	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			if err := s.saveSettings(settings); err != nil {
-				return settings, fmt.Errorf("failed to create settings")
-			}
-			return settings, nil
-		}
-		return settings, fmt.Errorf("failed to read settings")
-	}
-
-	if err := json.Unmarshal(data, &settings); err != nil {
-		return settings, fmt.Errorf("invalid settings data")
+		return model.AppSettings{}, fmt.Errorf("failed to read settings")
 	}
 
 	settings = normalizeSettings(settings)
@@ -72,52 +55,8 @@ func (s *Server) loadSettings() (model.AppSettings, error) {
 	return settings, nil
 }
 
-func (s *Server) saveSettings(settings model.AppSettings) error {
-	if err := s.ensureDataDir(); err != nil {
-		return err
-	}
-	path := s.settingsPath()
-	tmpPath := path + ".tmp"
-
-	data, err := json.MarshalIndent(settings, "", "  ")
-	if err != nil {
-		return err
-	}
-	if err := os.WriteFile(tmpPath, data, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmpPath, path)
-}
-
-func (s *Server) ensureDataDir() error {
-	return os.MkdirAll(s.dataDir, 0o755)
-}
-
-func (s *Server) settingsPath() string {
-	return filepath.Join(s.dataDir, settingsFileName)
-}
-
-func defaultSettings() model.AppSettings {
-	return model.AppSettings{
-		BaseURL:                "",
-		Timezone:               "UTC",
-		SyncIntervalMinutes:    30,
-		ImportRetentionDays:    30,
-		AutoMergeImports:       false,
-		EnableCompanionUploads: true,
-		EnableYouTubeImport:    true,
-		InvidiousInstance:      "",
-		TubeShelfEndpoint:      "",
-		Notes:                  "",
-		OidcEnabled:            false,
-		OidcProviderId:         "oidc",
-		OidcProviderName:       "OIDC",
-		OidcDiscoveryUrl:       "",
-		OidcClientId:           "",
-		OidcClientSecret:       "",
-		OidcScopes:             "openid email profile",
-		OidcPkce:               true,
-	}
+func (s *Server) saveSettings(ctx context.Context, settings model.AppSettings) error {
+	return s.store.SaveSettings(ctx, settings)
 }
 
 func normalizeSettings(settings model.AppSettings) model.AppSettings {
@@ -145,6 +84,9 @@ func normalizeSettings(settings model.AppSettings) model.AppSettings {
 	}
 	if strings.TrimSpace(settings.OidcScopes) == "" {
 		settings.OidcScopes = "openid email profile"
+	}
+	if !settings.OidcEnabled {
+		settings.DisableEmailPasswordLogin = false
 	}
 
 	return settings
