@@ -57,6 +57,15 @@
     password: '',
     role: 'user'
   };
+  let showCreateUserForm = false;
+  let userSearch = '';
+  let userRoleFilter = 'all';
+  let userStatusFilter = 'all';
+  let userSearchTerm = '';
+  let filteredUsers = [];
+  let activeUserMenuId = null;
+  let editingUserId = null;
+  let editingUser = null;
   let resetDrafts = {};
   let selfPassword = {
     currentPassword: '',
@@ -84,6 +93,23 @@
   $: newUserPasswordRules = showNewUserPasswordPolicy
     ? getFailedPasswordPolicyRules(newUser.password)
     : [];
+  $: userSearchTerm = userSearch.trim().toLowerCase();
+  $: filteredUsers = users.filter((user) => {
+    const roleMatch = userRoleFilter === 'all' || user.role === userRoleFilter;
+    const statusMatch =
+      userStatusFilter === 'all' ||
+      (userStatusFilter === 'enabled' ? !user.disabled : Boolean(user.disabled));
+    const searchSource = `${user.name || ''} ${user.email || ''}`.toLowerCase();
+    const searchMatch = !userSearchTerm || searchSource.includes(userSearchTerm);
+    return roleMatch && statusMatch && searchMatch;
+  });
+  $: if (activeUserMenuId && !users.some((user) => user.id === activeUserMenuId)) {
+    activeUserMenuId = null;
+  }
+  $: if (editingUserId && !users.some((user) => user.id === editingUserId)) {
+    editingUserId = null;
+  }
+  $: editingUser = users.find((user) => user.id === editingUserId) || null;
 
   const normalizePayload = (payload) => ({
     ...defaults,
@@ -384,6 +410,32 @@
     const date = new Date(value);
     if (Number.isNaN(date.getTime())) return String(value);
     return date.toLocaleString();
+  };
+
+  const userHandle = (user) => {
+    const source = (user?.email || user?.name || 'user').toLowerCase();
+    return source
+      .split('@')[0]
+      .replace(/[^a-z0-9._-]/g, '-')
+      .replace(/-+/g, '-')
+      .replace(/^-|-$/g, '') || 'user';
+  };
+
+  const userInitial = (user) => (user?.name || user?.email || '?').trim().charAt(0).toUpperCase();
+
+  const toggleUserMenu = (userId) => {
+    activeUserMenuId = activeUserMenuId === userId ? null : userId;
+  };
+
+  const openUserEditor = (userId) => {
+    editingUserId = userId;
+    showCreateUserForm = false;
+    activeUserMenuId = null;
+  };
+
+  const closeUserEditor = () => {
+    editingUserId = null;
+    activeUserMenuId = null;
   };
 
   const providerLabel = (providerId) => {
@@ -725,63 +777,173 @@
 {/if}
 
 {#if isAdmin && activeTab === 'users'}
-  <div class="card">
-    <span>Users</span>
-    <h3>User management</h3>
-    <p class="helper">
-      Passwords are hashed and salted with a modern KDF before storage. Plaintext passwords are never persisted.
-    </p>
+  {#if !editingUser}
+    <div class="card user-create-shell">
+      <div class="user-section-head">
+        <div>
+          <span>Users</span>
+          <h3>Create user</h3>
+          <p class="helper">Add local accounts and assign access role.</p>
+        </div>
+        <div class="user-create-cta">
+          <button type="button" class="btn primary" on:click={() => (showCreateUserForm = !showCreateUserForm)}>
+            {showCreateUserForm ? 'Hide form' : 'Add user'}
+          </button>
+          <button
+            type="button"
+            class="btn ghost user-chevron-btn"
+            aria-label={showCreateUserForm ? 'Collapse create user form' : 'Expand create user form'}
+            on:click={() => (showCreateUserForm = !showCreateUserForm)}
+          >
+            {showCreateUserForm ? '▴' : '▾'}
+          </button>
+        </div>
+      </div>
+
+      {#if showCreateUserForm}
+        <div class="user-create-panel">
+          <div class="user-create-grid">
+            <label class="field">
+              Name
+              <input type="text" bind:value={newUser.name} placeholder="Display name" />
+            </label>
+            <label class="field">
+              Email
+              <input type="email" bind:value={newUser.email} placeholder="user@example.com" />
+            </label>
+            <label class="field">
+              Initial password
+              <input
+                type="password"
+                bind:value={newUser.password}
+                placeholder="Strong password"
+                aria-describedby={newUserPasswordRules.length ? 'admin-create-password-policy' : undefined}
+              />
+            </label>
+            {#if newUserPasswordRules.length}
+              <ul id="admin-create-password-policy" class="password-policy password-policy--issues">
+                {#each newUserPasswordRules as rule}
+                  <li>{rule.label}</li>
+                {/each}
+              </ul>
+            {/if}
+            <label class="field">
+              Role
+              <select bind:value={newUser.role}>
+                <option value="user">User</option>
+                <option value="admin">Admin</option>
+              </select>
+            </label>
+          </div>
+          <div class="user-create-panel__actions">
+            <button type="button" class="btn primary" on:click={createUser} disabled={creatingUser}>
+              {creatingUser ? 'Creating…' : 'Create user'}
+            </button>
+          </div>
+        </div>
+      {/if}
+    </div>
+  {/if}
+
+  <div class="card user-manage-shell">
+    <div class="user-section-head">
+      <div>
+        <span>Users</span>
+        <h3>Manage users</h3>
+      </div>
+      <span class="pill">{filteredUsers.length} shown</span>
+    </div>
 
     {#if userMessage}
       <div class="notice">{userMessage}</div>
     {/if}
 
-    <div class="user-create-panel">
-      <div class="user-create-panel__head">
-        <strong>Create user</strong>
-        <small>Add a local account with role-based access.</small>
-      </div>
-      <div class="user-create-grid">
-        <label class="field">
-          Name
-          <input type="text" bind:value={newUser.name} placeholder="Display name" />
-        </label>
-        <label class="field">
-          Email
-          <input type="email" bind:value={newUser.email} placeholder="user@example.com" />
-        </label>
-        <label class="field">
-          Initial password
-          <input
-            type="password"
-            bind:value={newUser.password}
-            placeholder="Strong password"
-            aria-describedby={newUserPasswordRules.length ? 'admin-create-password-policy' : undefined}
-          />
-        </label>
-        {#if newUserPasswordRules.length}
-          <ul id="admin-create-password-policy" class="password-policy password-policy--issues">
-            {#each newUserPasswordRules as rule}
-              <li>{rule.label}</li>
-            {/each}
-          </ul>
-        {/if}
-        <label class="field">
-          Role
-          <select bind:value={newUser.role}>
-            <option value="user">User</option>
-            <option value="admin">Admin</option>
-          </select>
-        </label>
-      </div>
-      <div class="user-create-panel__actions">
-        <button type="button" class="btn primary" on:click={createUser} disabled={creatingUser}>
-          {creatingUser ? 'Creating…' : 'Create user'}
+    {#if editingUser}
+      <div class="user-submenu-head">
+        <button type="button" class="btn ghost integration-back" on:click={closeUserEditor}>
+          ← Back
         </button>
       </div>
-    </div>
+      <div class="user-detail-panel">
+        <div class="user-submenu-title">
+          <h3>{editingUser.name || editingUser.email}</h3>
+          <p class="helper">{editingUser.email}</p>
+        </div>
 
-    {#if usersLoading}
+        <div class="user-detail-meta">
+          <span class={`badge ${editingUser.role === 'admin' ? 'secondary' : ''}`}>{editingUser.role}</span>
+          <span class={`user-state-pill ${editingUser.disabled ? 'disabled' : 'enabled'}`}>
+            {editingUser.disabled ? 'Disabled' : 'Enabled'}
+          </span>
+          <span class="pill">{editingUser.sessions?.length ?? 0} sessions</span>
+        </div>
+
+        <div class="user-detail-grid">
+          <label class="field">
+            Reset password
+            <input
+              type="password"
+              value={resetDrafts[editingUser.id] || ''}
+              on:input={(event) =>
+                (resetDrafts = { ...resetDrafts, [editingUser.id]: event.currentTarget.value })}
+              placeholder="New password"
+            />
+          </label>
+          <div class="user-detail-actions">
+            <button type="button" class="btn ghost" on:click={() => resetPassword(editingUser.id)}>
+              Reset password
+            </button>
+            {#if editingUser.role !== 'admin'}
+              <button type="button" class="btn muted" on:click={() => setRole(editingUser.id, 'admin')}>
+                Promote to admin
+              </button>
+            {/if}
+            <button
+              type="button"
+              class="btn muted"
+              on:click={() => toggleDisabled(editingUser)}
+              disabled={editingUser.id === currentUserId}
+            >
+              {editingUser.disabled ? 'Enable account' : 'Disable account'}
+            </button>
+            <button type="button" class="btn ghost" on:click={() => revokeSessions(editingUser.id)}>
+              Revoke sessions
+            </button>
+            <button
+              type="button"
+              class="btn muted quick-delete"
+              on:click={() => deleteUser(editingUser.id)}
+              disabled={editingUser.id === currentUserId}
+            >
+              Delete user
+            </button>
+          </div>
+        </div>
+
+        <div class="account-grid">
+          <div class="account-grid__head">
+            <strong>Linked accounts</strong>
+            <small>{(editingUser.accounts?.length ?? 0)} provider(s)</small>
+          </div>
+          {#each editingUser.accounts ?? [] as account}
+            <div class="account-card">
+              <div class="account-meta">
+                <strong>{providerLabel(account.providerId)}</strong>
+                <small>{account.accountId}</small>
+              </div>
+              <button
+                type="button"
+                class="btn muted"
+                on:click={() => unlinkAccount(editingUser.id, account.id)}
+                disabled={(editingUser.accounts?.length ?? 0) <= 1}
+              >
+                Unlink
+              </button>
+            </div>
+          {/each}
+        </div>
+      </div>
+    {:else if usersLoading}
       <div class="list">
         <div class="list-item">
           <div class="list-item__meta">
@@ -795,103 +957,145 @@
         <div class="list-item">
           <div class="list-item__meta">
             <strong>No users found.</strong>
-            <small>Create the admin account to continue.</small>
+            <small>Create the first user account to continue.</small>
           </div>
         </div>
       </div>
     {:else}
-      <div class="user-list">
-        {#each users as user}
-          <div class="user-card">
-            <div class="user-card__header">
-              <div class="user-card__identity">
-                <span class="user-card__avatar">{(user.name || user.email || '?').trim().charAt(0).toUpperCase()}</span>
-                <div>
-                  <strong>{user.name || user.email}</strong>
-                  <small>{user.email}</small>
-                </div>
-              </div>
-              <div class="user-header-actions">
-                <span class={`badge ${user.role === 'admin' ? 'secondary' : ''}`}>{user.role}</span>
-                {#if user.disabled}
-                  <span class="badge">Disabled</span>
-                {/if}
-              </div>
-            </div>
-            <div class="user-meta">
-              <span>Created {formatDate(user.createdAt)}</span>
-              <span>Updated {formatDate(user.updatedAt)}</span>
-              <span>{user.sessions?.length ?? 0} active sessions</span>
-            </div>
-            <div class="user-actions">
-              <button
-                type="button"
-                class="btn muted"
-                on:click={() => setRole(user.id, user.role === 'admin' ? 'user' : 'admin')}
-                disabled={user.id === currentUserId}
-              >
-                {user.role === 'admin' ? 'Demote to user' : 'Promote to admin'}
-              </button>
-              <button
-                type="button"
-                class="btn muted"
-                on:click={() => toggleDisabled(user)}
-                disabled={user.id === currentUserId}
-              >
-                {user.disabled ? 'Enable account' : 'Disable account'}
-              </button>
-              <button type="button" class="btn ghost" on:click={() => revokeSessions(user.id)}>
-                Revoke sessions
-              </button>
-              <button
-                type="button"
-                class="btn muted quick-delete"
-                on:click={() => deleteUser(user.id)}
-                disabled={user.id === currentUserId}
-              >
-                Delete user
-              </button>
-            </div>
-            <div class="user-reset-grid">
-              <label class="field">
-                Reset password
-                <input
-                  type="password"
-                  value={resetDrafts[user.id] || ''}
-                  on:input={(event) =>
-                    (resetDrafts = { ...resetDrafts, [user.id]: event.currentTarget.value })}
-                  placeholder="New password"
-                />
-              </label>
-              <button type="button" class="btn ghost" on:click={() => resetPassword(user.id)}>
-                Reset password
-              </button>
-            </div>
-            <div class="account-grid">
-              <div class="account-grid__head">
-                <strong>Linked accounts</strong>
-                <small>{(user.accounts?.length ?? 0)} provider(s)</small>
-              </div>
-              {#each user.accounts ?? [] as account}
-                <div class="account-card">
-                  <div class="account-meta">
-                    <strong>{providerLabel(account.providerId)}</strong>
-                    <small>{account.accountId}</small>
-                  </div>
-                  <button
-                    type="button"
-                    class="btn muted"
-                    on:click={() => unlinkAccount(user.id, account.id)}
-                    disabled={(user.accounts?.length ?? 0) <= 1}
-                  >
-                    Unlink
-                  </button>
-                </div>
-              {/each}
+      <div class="user-manage-toolbar">
+        <label class="user-search">
+          <input type="search" placeholder="Search users..." bind:value={userSearch} />
+        </label>
+        <label class="user-filter">
+          <span>Role</span>
+          <select bind:value={userRoleFilter}>
+            <option value="all">All</option>
+            <option value="admin">Admin</option>
+            <option value="user">User</option>
+          </select>
+        </label>
+        <label class="user-filter">
+          <span>Status</span>
+          <select bind:value={userStatusFilter}>
+            <option value="all">All</option>
+            <option value="enabled">Enabled</option>
+            <option value="disabled">Disabled</option>
+          </select>
+        </label>
+      </div>
+      {#if filteredUsers.length === 0}
+        <div class="list">
+          <div class="list-item">
+            <div class="list-item__meta">
+              <strong>No users match your filters.</strong>
+              <small>Try another search term or reset the filters.</small>
             </div>
           </div>
-        {/each}
-      </div>
+        </div>
+      {:else}
+        <div class="user-table-wrap">
+          <table class="user-table">
+            <thead>
+              <tr>
+                <th>Profile</th>
+                <th>Name</th>
+                <th>Email</th>
+                <th>Username</th>
+                <th>Role</th>
+                <th>Status</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {#each filteredUsers as user (user.id)}
+                <tr>
+                  <td>
+                    <span class="user-table__avatar">{userInitial(user)}</span>
+                  </td>
+                  <td>
+                    <div class="user-table__identity">
+                      <strong>{user.name || user.email}</strong>
+                      <small>{user.sessions?.length ?? 0} sessions</small>
+                    </div>
+                  </td>
+                  <td>{user.email}</td>
+                  <td>{userHandle(user)}</td>
+                  <td>
+                    <span class={`badge ${user.role === 'admin' ? 'secondary' : ''}`}>{user.role}</span>
+                  </td>
+                  <td>
+                    <span class={`user-state-pill ${user.disabled ? 'disabled' : 'enabled'}`}>
+                      {user.disabled ? 'Disabled' : 'Enabled'}
+                    </span>
+                  </td>
+                  <td class="user-table__actions">
+                    <button
+                      type="button"
+                      class="btn ghost user-menu-trigger"
+                      on:click={() => toggleUserMenu(user.id)}
+                      aria-label={`Actions for ${user.email}`}
+                    >
+                      ⋯
+                    </button>
+                    {#if activeUserMenuId === user.id}
+                      <div class="user-row-menu">
+                        <button type="button" class="user-row-menu__item" on:click={() => openUserEditor(user.id)}>
+                          Edit
+                        </button>
+                        {#if user.role !== 'admin'}
+                          <button
+                            type="button"
+                            class="user-row-menu__item"
+                            on:click={() => {
+                              activeUserMenuId = null;
+                              setRole(user.id, 'admin');
+                            }}
+                            disabled={user.id === currentUserId}
+                          >
+                            Promote
+                          </button>
+                        {/if}
+                        <button
+                          type="button"
+                          class="user-row-menu__item"
+                          on:click={() => {
+                            activeUserMenuId = null;
+                            toggleDisabled(user);
+                          }}
+                          disabled={user.id === currentUserId}
+                        >
+                          {user.disabled ? 'Enable' : 'Disable'}
+                        </button>
+                        <button
+                          type="button"
+                          class="user-row-menu__item"
+                          on:click={() => {
+                            activeUserMenuId = null;
+                            revokeSessions(user.id);
+                          }}
+                        >
+                          Revoke sessions
+                        </button>
+                        <button
+                          type="button"
+                          class="user-row-menu__item danger"
+                          on:click={() => {
+                            activeUserMenuId = null;
+                            deleteUser(user.id);
+                          }}
+                          disabled={user.id === currentUserId}
+                        >
+                          Delete
+                        </button>
+                      </div>
+                    {/if}
+                  </td>
+                </tr>
+              {/each}
+            </tbody>
+          </table>
+        </div>
+      {/if}
     {/if}
   </div>
 {/if}

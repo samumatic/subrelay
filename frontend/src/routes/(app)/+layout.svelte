@@ -139,44 +139,37 @@
           </a>
         {/each}
       </nav>
+      <div class="sidebar__footer">
+        <div class="user-menu" bind:this={userMenuElement}>
+          <button
+            type="button"
+            class="user-chip user-chip--button sidebar-account"
+            on:click={toggleUserMenu}
+            aria-haspopup="menu"
+            aria-expanded={isUserMenuOpen}
+          >
+            <div class="user-chip__avatar">{initials}</div>
+            <div class="user-chip__label">{displayName}</div>
+            <span class="user-chip__chevron" aria-hidden="true">{isUserMenuOpen ? '▴' : '▾'}</span>
+          </button>
+          {#if isUserMenuOpen}
+            <div class="user-menu__dropdown" role="menu">
+              <a class="user-menu__item" href="/settings" role="menuitem" on:click={closeUserMenu}>Settings</a>
+              {#if newPipeEnabled}
+                <a class="user-menu__item" href="/companion" role="menuitem" on:click={closeUserMenu}>
+                  Mobile upload
+                </a>
+              {/if}
+              <button type="button" class="user-menu__item user-menu__button" role="menuitem" on:click={signOut}>
+                Sign out
+              </button>
+            </div>
+          {/if}
+        </div>
+      </div>
     </aside>
 
     <div class="app-main">
-      <header class="topbar">
-        <div class="topbar__title">
-          <span>Subscription Control</span>
-          <h2>Keep every frontend aligned.</h2>
-        </div>
-        <div class="topbar__actions">
-          <div class="user-menu" bind:this={userMenuElement}>
-            <button
-              type="button"
-              class="user-chip user-chip--button"
-              on:click={toggleUserMenu}
-              aria-haspopup="menu"
-              aria-expanded={isUserMenuOpen}
-            >
-              <div class="user-chip__avatar">{initials}</div>
-              <div class="user-chip__label">{displayName}</div>
-              <span class="user-chip__chevron" aria-hidden="true">{isUserMenuOpen ? '▴' : '▾'}</span>
-            </button>
-            {#if isUserMenuOpen}
-              <div class="user-menu__dropdown" role="menu">
-                <a class="user-menu__item" href="/settings" role="menuitem" on:click={closeUserMenu}>Settings</a>
-                {#if newPipeEnabled}
-                  <a class="user-menu__item" href="/companion" role="menuitem" on:click={closeUserMenu}>
-                    Mobile upload
-                  </a>
-                {/if}
-                <button type="button" class="user-menu__item user-menu__button" role="menuitem" on:click={signOut}>
-                  Sign out
-                </button>
-              </div>
-            {/if}
-          </div>
-        </div>
-      </header>
-
       <main class="content">
         <slot />
       </main>
