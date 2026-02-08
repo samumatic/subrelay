@@ -130,20 +130,13 @@
   </div>
 {:else}
   <div class="app-shell">
-    <aside class="sidebar">
-      <div class="sidebar__brand">SubRelay</div>
-      <nav class="sidebar__nav">
-        {#each navItems as item}
-          <a class={`nav-link ${$page.url.pathname === item.href ? 'active' : ''}`} href={item.href}>
-            {item.label}
-          </a>
-        {/each}
-      </nav>
-      <div class="sidebar__footer">
+    <header class="app-topbar">
+      <div class="topbar__brand sidebar__brand">SubRelay</div>
+      <div class="topbar__actions">
         <div class="user-menu" bind:this={userMenuElement}>
           <button
             type="button"
-            class="user-chip user-chip--button sidebar-account"
+            class="user-chip user-chip--button"
             on:click={toggleUserMenu}
             aria-haspopup="menu"
             aria-expanded={isUserMenuOpen}
@@ -167,6 +160,16 @@
           {/if}
         </div>
       </div>
+    </header>
+
+    <aside class="sidebar">
+      <nav class="sidebar__nav">
+        {#each navItems as item}
+          <a class={`nav-link ${$page.url.pathname === item.href ? 'active' : ''}`} href={item.href}>
+            {item.label}
+          </a>
+        {/each}
+      </nav>
     </aside>
 
     <div class="app-main">
