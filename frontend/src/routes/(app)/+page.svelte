@@ -13,8 +13,8 @@
     <p>Monitor sync health, connectors, and upcoming actions.</p>
   </div>
   <div class="section-actions">
-    <button class="btn primary">Run sync</button>
-    <button class="btn ghost">Import YouTube</button>
+    <a class="btn primary" href="/sync">Run sync</a>
+    <a class="btn ghost" href="/imports">Import YouTube</a>
   </div>
 </div>
 

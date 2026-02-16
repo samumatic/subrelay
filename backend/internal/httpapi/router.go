@@ -42,9 +42,14 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/subscriptions/restore", s.handleSubscriptionRestore)
 	mux.HandleFunc("/api/subscriptions/", s.handleSubscriptionByID)
 	mux.HandleFunc("/api/imports/newpipe", s.handleNewPipeImport)
+	mux.HandleFunc("/api/imports/opml", s.handleOPMLImport)
+	mux.HandleFunc("/api/imports/history", s.handleImportHistory)
 	mux.HandleFunc("/api/connectors/invidious/status", s.handleInvidiousStatus)
 	mux.HandleFunc("/api/connectors/invidious/pull", s.handleInvidiousPull)
 	mux.HandleFunc("/api/connectors/invidious/push", s.handleInvidiousPush)
+	mux.HandleFunc("/api/connectors/tubeshelf/status", s.handleTubeShelfStatus)
+	mux.HandleFunc("/api/connectors/tubeshelf/pull", s.handleTubeShelfPull)
+	mux.HandleFunc("/api/connectors/tubeshelf/push", s.handleTubeShelfPush)
 
 	return withCORS(mux)
 }
@@ -90,7 +95,7 @@ func (s *Server) handleConnectors(w http.ResponseWriter, r *http.Request) {
 		tubeShelfStatus = "disabled"
 	}
 
-	youTubeStatus := "planned"
+	youTubeStatus := "available"
 	if !settings.EnableYouTubeImport {
 		youTubeStatus = "disabled"
 	}

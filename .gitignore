@@ -40,3 +40,4 @@ subrelay/data/
 .DS_Store
 .idea/
 .vscode/
+.git.corrupt-*/

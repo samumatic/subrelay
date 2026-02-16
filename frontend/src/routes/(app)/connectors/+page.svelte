@@ -21,6 +21,8 @@
   let noticeMessage = '';
   let pullResult = null;
   let pushResult = null;
+  let pullSource = '';
+  let pushSource = '';
 
   let connectorConfig = {
     newpipe: {
@@ -38,6 +40,11 @@
 
   let invidiousSync = {
     token: '',
+    replace: false,
+    prune: false
+  };
+
+  let tubeshelfSync = {
     replace: false,
     prune: false
   };
@@ -202,7 +209,9 @@
     }
 
     pullRunning = true;
+    pullSource = 'invidious';
     pushResult = null;
+    pushSource = '';
     setNotice('idle', '');
 
     try {
@@ -251,7 +260,9 @@
     }
 
     pushRunning = true;
+    pushSource = 'invidious';
     pullResult = null;
+    pullSource = '';
     setNotice('idle', '');
 
     try {
@@ -275,6 +286,97 @@
       );
     } catch (error) {
       setNotice('error', error?.message || 'Failed to push to Invidious.');
+    } finally {
+      pushRunning = false;
+    }
+  };
+
+  const runTubeShelfPull = async () => {
+    if (!availability.tubeshelf) {
+      setNotice('error', 'TubeShelf integration is disabled by your administrator.');
+      return;
+    }
+    if (!connectorConfig.tubeshelf.enabled) {
+      setNotice('error', 'Enable TubeShelf first.');
+      return;
+    }
+    if (!connectorConfig.tubeshelf.endpoint.trim()) {
+      setNotice('error', 'TubeShelf endpoint is required.');
+      return;
+    }
+
+    pullRunning = true;
+    pullSource = 'tubeshelf';
+    pushResult = null;
+    pushSource = '';
+    setNotice('idle', '');
+
+    try {
+      const res = await fetch(`${apiBase}/api/connectors/tubeshelf/pull`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpoint: connectorConfig.tubeshelf.endpoint.trim(),
+          replace: tubeshelfSync.replace
+        })
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        throw new Error(payload?.error || 'Failed to pull from TubeShelf.');
+      }
+      pullResult = payload;
+      setNotice(
+        'success',
+        `Pulled ${payload.remoteCount} subscriptions from TubeShelf. Canonical list now has ${payload.finalCount}.`
+      );
+      await loadConnectorState();
+    } catch (error) {
+      setNotice('error', error?.message || 'Failed to pull from TubeShelf.');
+    } finally {
+      pullRunning = false;
+    }
+  };
+
+  const runTubeShelfPush = async () => {
+    if (!availability.tubeshelf) {
+      setNotice('error', 'TubeShelf integration is disabled by your administrator.');
+      return;
+    }
+    if (!connectorConfig.tubeshelf.enabled) {
+      setNotice('error', 'Enable TubeShelf first.');
+      return;
+    }
+    if (!connectorConfig.tubeshelf.endpoint.trim()) {
+      setNotice('error', 'TubeShelf endpoint is required.');
+      return;
+    }
+
+    pushRunning = true;
+    pushSource = 'tubeshelf';
+    pullResult = null;
+    pullSource = '';
+    setNotice('idle', '');
+
+    try {
+      const res = await fetch(`${apiBase}/api/connectors/tubeshelf/push`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          endpoint: connectorConfig.tubeshelf.endpoint.trim(),
+          prune: tubeshelfSync.prune
+        })
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        throw new Error(payload?.error || 'Failed to push to TubeShelf.');
+      }
+      pushResult = payload;
+      setNotice(
+        'success',
+        `TubeShelf sync complete: +${payload.added} added, -${payload.removed} removed.`
+      );
+    } catch (error) {
+      setNotice('error', error?.message || 'Failed to push to TubeShelf.');
     } finally {
       pushRunning = false;
     }
@@ -499,7 +601,7 @@
           <label class="toggle">
             <div>
               <strong>Enable TubeShelf sync</strong>
-              <small>Allows future pull/push operations for your account.</small>
+              <small>Allows pull/push operations for your account.</small>
             </div>
             <input type="checkbox" bind:checked={connectorConfig.tubeshelf.enabled} />
           </label>
@@ -512,6 +614,39 @@
             />
             <small class="helper">Stored per user to support personal TubeShelf instances.</small>
           </label>
+          <label class="toggle">
+            <div>
+              <strong>Replace canonical list on pull</strong>
+              <small>If disabled, only missing channels are added.</small>
+            </div>
+            <input type="checkbox" bind:checked={tubeshelfSync.replace} />
+          </label>
+          <label class="toggle">
+            <div>
+              <strong>Prune remote on push</strong>
+              <small>Remove channels from TubeShelf that are not in SubRelay.</small>
+            </div>
+            <input type="checkbox" bind:checked={tubeshelfSync.prune} />
+          </label>
+        </div>
+
+        <div class="section-actions">
+          <button
+            type="button"
+            class="btn primary"
+            on:click={runTubeShelfPull}
+            disabled={pullRunning || pushRunning || !connectorConfig.tubeshelf.enabled || !availability.tubeshelf}
+          >
+            {pullRunning ? 'Pulling…' : 'Pull from TubeShelf'}
+          </button>
+          <button
+            type="button"
+            class="btn ghost"
+            on:click={runTubeShelfPush}
+            disabled={pushRunning || pullRunning || !connectorConfig.tubeshelf.enabled || !availability.tubeshelf}
+          >
+            {pushRunning ? 'Pushing…' : 'Push to TubeShelf'}
+          </button>
         </div>
       {/if}
     {/if}
@@ -520,7 +655,7 @@
 
 {#if pullResult}
   <div class="card">
-    <span>Invidious pull result</span>
+    <span>{pullSource === 'tubeshelf' ? 'TubeShelf pull result' : 'Invidious pull result'}</span>
     <h3>Diff summary</h3>
     <div class="list">
       <div class="list-item">
@@ -544,7 +679,7 @@
 
 {#if pushResult}
   <div class="card">
-    <span>Invidious push result</span>
+    <span>{pushSource === 'tubeshelf' ? 'TubeShelf push result' : 'Invidious push result'}</span>
     <h3>Sync summary</h3>
     <div class="list">
       <div class="list-item">

@@ -19,6 +19,7 @@
     { href: '/', label: 'Overview' },
     { href: '/subscriptions', label: 'Channels' },
     { href: '/connectors', label: 'Integrations' },
+    { href: '/imports', label: 'Imports' },
     { href: '/sync', label: 'Sync Jobs' }
   ];
 
