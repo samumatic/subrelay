@@ -3,6 +3,22 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>SubRelay</title>
+    <link
+      rel="icon"
+      type="image/svg+xml"
+      href="/favicon-light.svg"
+      data-app-favicon
+      data-href-light="/favicon-light.svg"
+      data-href-dark="/favicon-dark.svg"
+    />
+    <link
+      rel="shortcut icon"
+      href="/favicon-light.svg"
+      data-app-favicon
+      data-href-light="/favicon-light.svg"
+      data-href-dark="/favicon-dark.svg"
+    />
     <style>
       html {
         background: #f5efe6;
@@ -14,16 +30,36 @@
     </style>
     <script>
       (() => {
+        const syncFavicon = (theme) => {
+          const mode = theme === 'dark' ? 'dark' : 'light';
+          document.querySelectorAll('link[data-app-favicon]').forEach((link) => {
+            const nextHref = link.dataset[mode === 'dark' ? 'hrefDark' : 'hrefLight'];
+            if (nextHref) {
+              link.setAttribute('href', nextHref);
+            }
+          });
+        };
+
+        const applyThemeChrome = (theme) => {
+          document.documentElement.dataset.theme = theme;
+          document.documentElement.style.colorScheme = theme;
+          syncFavicon(theme);
+        };
+
         try {
           const saved = localStorage.getItem('theme');
           const prefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
           const theme = saved === 'light' || saved === 'dark' ? saved : prefersDark ? 'dark' : 'light';
-          document.documentElement.dataset.theme = theme;
-          document.documentElement.style.colorScheme = theme;
+          applyThemeChrome(theme);
         } catch {
-          document.documentElement.dataset.theme = 'light';
-          document.documentElement.style.colorScheme = 'light';
+          applyThemeChrome('light');
         }
+
+        new MutationObserver(() => {
+          const nextTheme = document.documentElement.dataset.theme === 'dark' ? 'dark' : 'light';
+          document.documentElement.style.colorScheme = nextTheme;
+          syncFavicon(nextTheme);
+        }).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
       })();
     </script>
     %sveltekit.head%
