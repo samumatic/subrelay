@@ -4,7 +4,9 @@ SubRelay is a sync platform for FreeTube, NewPipe, Invidious, TubeShelf, and You
 
 ## API integration
 
-SubRelay exposes an open JSON sync API for external projects and a file-import API for app export files.
+SubRelay exposes a JSON sync API for external projects and a file-import API for app export files.
+
+API access is authenticated by default using user API keys generated in `Settings -> Account -> API keys`.
 
 - Integration guide: [`docs/API_SYNC.md`](docs/API_SYNC.md)
 - Capability discovery endpoint: `GET /api/sync/capabilities`

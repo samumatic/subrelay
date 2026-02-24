@@ -1,4 +1,5 @@
 import { env as privateEnv } from '$env/dynamic/private';
+import { getInternalAPIProxyHeaders } from '$lib/api-keys.server';
 
 export type AdminSettings = {
   baseUrl?: string;
@@ -47,7 +48,10 @@ export async function fetchAdminSettings(): Promise<AdminSettings | null> {
   try {
     const res = await fetch(`${getApiBaseURL()}/api/admin/settings`, {
       method: 'GET',
-      headers: { Accept: 'application/json' },
+      headers: {
+        Accept: 'application/json',
+        ...getInternalAPIProxyHeaders()
+      },
       signal: controller.signal
     });
     if (!res.ok) {

@@ -58,9 +58,9 @@ func (s *Server) handleSyncCapabilities(w http.ResponseWriter, r *http.Request) 
 			},
 		},
 		"auth": map[string]any{
-			"authentication": "none (as shipped)",
+			"authentication": "api-key (Authorization: Bearer <key> or X-API-Key)",
 			"cors":           "*",
-			"note":           "Put SubRelay behind reverse proxy auth or a private network before exposing it publicly.",
+			"note":           "Generate user API keys in Settings. The web app uses internal proxy auth for signed-in users.",
 		},
 		"generatedAt": time.Now().UTC(),
 	})

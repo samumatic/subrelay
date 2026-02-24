@@ -56,7 +56,6 @@
   let bulkPanelOpen = false;
   let searchInputEl;
   let topActionsMenuEl;
-  let sourceChipMenuEl;
   let viewPrefsLoaded = false;
 
   const normalizeChannelInput = (value) => {
@@ -502,8 +501,7 @@
     }
   };
 
-  const avatarUrl = (channelId) =>
-    `https://unavatar.io/youtube/${encodeURIComponent(channelId || '')}?fallback=false`;
+  const avatarUrl = (channelId) => `/avatar/youtube/${encodeURIComponent(channelId || '')}`;
 
   const markBrokenAvatar = (id) => {
     brokenAvatars = { ...brokenAvatars, [id]: true };
@@ -619,8 +617,10 @@
   const closeAllDetailsMenus = () => {
     if (!browser) return;
     if (topActionsMenuEl) topActionsMenuEl.open = false;
-    if (sourceChipMenuEl) sourceChipMenuEl.open = false;
     document.querySelectorAll('.row-menu[open]').forEach((el) => {
+      el.open = false;
+    });
+    document.querySelectorAll('.footer-picker[open]').forEach((el) => {
       el.open = false;
     });
   };
@@ -647,7 +647,6 @@
   const setSourceFilterValue = (value) => {
     sourceFilter = value;
     page = 1;
-    if (sourceChipMenuEl) sourceChipMenuEl.open = false;
   };
 
   const toggleSelectedOnly = () => {
@@ -668,7 +667,6 @@
     pageSize = 25;
     density = 'comfortable';
     page = 1;
-    if (sourceChipMenuEl) sourceChipMenuEl.open = false;
   };
 
   const focusSearch = () => {
@@ -704,11 +702,13 @@
     if (!target.closest('.top-actions-menu') && topActionsMenuEl) {
       topActionsMenuEl.open = false;
     }
-    if (!target.closest('.filter-chip-menu') && sourceChipMenuEl) {
-      sourceChipMenuEl.open = false;
-    }
     if (!target.closest('.row-menu')) {
       document.querySelectorAll('.row-menu[open]').forEach((el) => {
+        el.open = false;
+      });
+    }
+    if (!target.closest('.footer-picker')) {
+      document.querySelectorAll('.footer-picker[open]').forEach((el) => {
         el.open = false;
       });
     }
@@ -741,6 +741,7 @@
 
   $: sortedSubscriptions = [...filteredSubscriptions].sort(sortComparator);
   $: totalPages = Math.max(1, Math.ceil(sortedSubscriptions.length / pageSize));
+  $: pageOptions = Array.from({ length: totalPages }, (_, index) => index + 1);
   $: page = Math.min(page, totalPages);
   $: page = Math.max(1, page);
   $: pageStart = (page - 1) * pageSize;
@@ -760,31 +761,6 @@
     sources: new Set(subscriptions.map((sub) => normalizeSource(sub.source))).size,
     versions: versions.length
   };
-
-  $: sourceCounts = (() => {
-    const counts = Object.fromEntries(sourceOptions.map((source) => [source, 0]));
-    for (const sub of subscriptions) {
-      const key = normalizeSource(sub.source);
-      counts[key] = (counts[key] ?? 0) + 1;
-    }
-    return counts;
-  })();
-
-  $: sourceChipCandidates = sourceOptions.map((source) => ({
-    source,
-    count: sourceCounts[source] ?? 0,
-    active: sourceFilter === source
-  }));
-
-  $: visibleSourceChipItems = sourceChipCandidates
-    .filter((item) => item.active || item.count > 0)
-    .sort((a, b) => Number(b.active) - Number(a.active) || b.count - a.count || a.source.localeCompare(b.source));
-
-  $: primarySourceChipItems = visibleSourceChipItems.slice(0, 5);
-  $: overflowSourceChipItems = sourceChipCandidates.filter(
-    (item) =>
-      !primarySourceChipItems.some((primary) => primary.source === item.source) && (item.active || item.count > 0)
-  );
 
   $: hasActiveViewFilters =
     !!query ||
@@ -810,20 +786,6 @@
   $: showPaginationControls = totalPages > 1 && filteredSubscriptions.length > 0;
 
   $: hasAnySubscriptions = subscriptions.length > 0;
-
-  $: shouldShowSelectedChip = selectedCount > 0 || selectedOnly;
-  $: showListViewMeta = hasAnySubscriptions || hasActiveViewFilters;
-
-  $: hasVisibleSourceChips = primarySourceChipItems.length > 0 || overflowSourceChipItems.length > 0;
-
-  $: showFilterChipRow = hasAnySubscriptions || shouldShowSelectedChip || sourceFilter !== 'all' || hasActiveViewFilters;
-
-  $: visibleRangeLabel =
-    !hasAnySubscriptions
-      ? 'No channels yet'
-      : filteredSubscriptions.length === 0
-        ? '0 results'
-        : `${Math.min(pageStart + 1, filteredSubscriptions.length)}-${Math.min(pageStart + pageSize, filteredSubscriptions.length)} of ${filteredSubscriptions.length}`;
 
   $: listHeaderStatusText =
     loading
@@ -1009,60 +971,6 @@
         </details>
       </div>
     </div>
-
-    {#if showFilterChipRow}
-      <div class="chip-scroller" role="tablist" aria-label="Source filters">
-        <button
-          type="button"
-          class="filter-chip"
-          class:is-active={sourceFilter === 'all'}
-          aria-pressed={sourceFilter === 'all'}
-          on:click={() => setSourceFilterValue('all')}
-        >
-          All <span>{stats.total}</span>
-        </button>
-        {#if shouldShowSelectedChip}
-          <button
-            type="button"
-            class="filter-chip"
-            class:is-active={selectedOnly}
-            aria-pressed={selectedOnly}
-            on:click={toggleSelectedOnly}
-          >
-            Selected <span>{selectedCount}</span>
-          </button>
-        {/if}
-        {#each primarySourceChipItems as item}
-          <button
-            type="button"
-            class="filter-chip"
-            class:is-active={sourceFilter === item.source}
-            aria-pressed={sourceFilter === item.source}
-            on:click={() => setSourceFilterValue(item.source)}
-          >
-            {item.source} <span>{item.count}</span>
-          </button>
-        {/each}
-        {#if overflowSourceChipItems.length > 0}
-          <details class="filter-chip-menu" bind:this={sourceChipMenuEl}>
-            <summary class="filter-chip filter-chip--menu">More sources <span>{overflowSourceChipItems.length}</span></summary>
-            <div class="filter-chip-menu__panel">
-              {#each overflowSourceChipItems as item}
-                <button
-                  type="button"
-                  class:is-active={sourceFilter === item.source}
-                  aria-pressed={sourceFilter === item.source}
-                  on:click={() => setSourceFilterValue(item.source)}
-                >
-                  <span>{item.source}</span>
-                  <em>{item.count}</em>
-                </button>
-              {/each}
-            </div>
-          </details>
-        {/if}
-      </div>
-    {/if}
 
     {#if hasActiveViewFilters}
       <div class="active-view-bar" aria-label="Active view filters">
@@ -1474,13 +1382,6 @@
           <p>
             {listHeaderStatusText}
           </p>
-          {#if showListViewMeta}
-            <div class="list-shell__meta">
-              <span>{sortLabel(sortBy)} {sortDir === 'desc' ? 'desc' : 'asc'}</span>
-              <span>{pageSize}/page</span>
-              <span>{density}</span>
-            </div>
-          {/if}
         </div>
         <div class="list-shell__header-actions">
           {#if hasRowData}
@@ -1527,12 +1428,15 @@
           {#each pagedSubscriptions as sub (sub.id)}
             <article class="channel-row" class:is-selected={selectedIds.has(sub.id)} class:is-editing={editId === sub.id}>
               <div class="channel-row__leading">
-                <input
-                  type="checkbox"
-                  checked={selectedIds.has(sub.id)}
-                  on:change={(event) => toggleRowSelection(sub.id, event.currentTarget.checked)}
-                  aria-label={`Select ${displayName(sub)}`}
-                />
+                <label class="row-select">
+                  <input
+                    type="checkbox"
+                    checked={selectedIds.has(sub.id)}
+                    on:change={(event) => toggleRowSelection(sub.id, event.currentTarget.checked)}
+                    aria-label={`Select ${displayName(sub)}`}
+                  />
+                  <span class="row-select__control" aria-hidden="true"></span>
+                </label>
                 {#if brokenAvatars[sub.id]}
                   <div class="channel-avatar channel-avatar--fallback" aria-hidden="true">{initials(displayName(sub))}</div>
                 {:else}
@@ -1585,14 +1489,6 @@
                   <div class="channel-meta">
                     <div class="channel-meta__line1">
                       <strong>{displayName(sub)}</strong>
-                      <span class={sourceTone(sub.source)}>{normalizeSource(sub.source)}</span>
-                    </div>
-                    <div class="channel-meta__line2">
-                      <code>{sub.channelId}</code>
-                    </div>
-                    <div class="channel-meta__line3">
-                      <span>Updated {formatShortDate(sub.updatedAt)}</span>
-                      <span>ID {sub.id}</span>
                     </div>
                   </div>
                 {/if}
@@ -1624,15 +1520,6 @@
                       </button>
                       <button
                         type="button"
-                        on:click={() => {
-                          closeAllDetailsMenus();
-                          copyText(sub.id, 'Subscription ID');
-                        }}
-                      >
-                        Copy subscription ID
-                      </button>
-                      <button
-                        type="button"
                         class="danger"
                         on:click={() => {
                           closeAllDetailsMenus();
@@ -1654,15 +1541,67 @@
       {/if}
 
       <footer class="pagination-strip">
-        <div class="pagination-strip__info">
-          {#if hasAnySubscriptions}
-            <span>Page {page} / {totalPages}</span>
-          {/if}
-          <span>{visibleRangeLabel}</span>
-          {#if selectedOnly}
+        {#if selectedOnly}
+          <div class="pagination-strip__info">
             <span class="subtle-pill">Selected view</span>
-          {/if}
-        </div>
+          </div>
+        {/if}
+        {#if hasAnySubscriptions}
+          <div class="pagination-strip__controls" aria-label="Pagination controls">
+            <details class="footer-picker">
+              <summary class="footer-picker__summary" aria-label={`Current page ${page}`}>
+                <span class="footer-picker__label">Page</span>
+                <span class="footer-picker__value">{page}</span>
+              </summary>
+              <div class="footer-picker__panel footer-picker__panel--page">
+                {#each pageOptions as pageOption}
+                  <button
+                    type="button"
+                    class="footer-picker__option"
+                    class:is-active={page === pageOption}
+                    aria-pressed={page === pageOption}
+                    on:click={() => {
+                      goToPage(pageOption);
+                      closeAllDetailsMenus();
+                    }}
+                  >
+                    <span>{pageOption}</span>
+                    {#if page === pageOption}
+                      <em>Current</em>
+                    {/if}
+                  </button>
+                {/each}
+              </div>
+            </details>
+
+            <details class="footer-picker">
+              <summary class="footer-picker__summary" aria-label={`${pageSize} items per page`}>
+                <span class="footer-picker__label">Per page</span>
+                <span class="footer-picker__value">{pageSize}</span>
+              </summary>
+              <div class="footer-picker__panel footer-picker__panel--size">
+                {#each PAGE_SIZES as size}
+                  <button
+                    type="button"
+                    class="footer-picker__option"
+                    class:is-active={pageSize === size}
+                    aria-pressed={pageSize === size}
+                    on:click={() => {
+                      pageSize = size;
+                      onFilterChange();
+                      closeAllDetailsMenus();
+                    }}
+                  >
+                    <span>{size}</span>
+                    {#if pageSize === size}
+                      <em>Current</em>
+                    {/if}
+                  </button>
+                {/each}
+              </div>
+            </details>
+          </div>
+        {/if}
         {#if showPaginationControls}
           <div class="pagination-strip__actions">
             <button type="button" class="mini-ghost" on:click={() => goToPage(1)} disabled={page === 1}>First</button>
@@ -1774,8 +1713,8 @@
   }
 
   .search-bar__icon {
-    width: 30px;
-    height: 30px;
+    width: 34px;
+    height: 34px;
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -1787,8 +1726,8 @@
   }
 
   .search-bar__icon svg {
-    width: 15px;
-    height: 15px;
+    width: 17px;
+    height: 17px;
   }
 
   .search-bar input {
@@ -1808,13 +1747,13 @@
     display: inline-flex;
     align-items: center;
     justify-content: center;
-    min-width: 22px;
-    height: 22px;
-    border-radius: 7px;
+    min-width: 26px;
+    height: 26px;
+    border-radius: 8px;
     border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
     background: color-mix(in srgb, var(--surface-2) 70%, transparent);
     color: var(--text-muted);
-    font-size: 0.73rem;
+    font-size: 0.78rem;
     font-weight: 700;
     line-height: 1;
     flex: 0 0 auto;
@@ -1855,11 +1794,11 @@
     background: color-mix(in srgb, var(--surface) 88%, transparent);
     color: var(--text);
     border-radius: 999px;
-    padding: 10px 14px;
+    padding: 10px 15px;
     font: inherit;
     font-weight: 600;
     line-height: 1;
-    min-height: 44px;
+    min-height: 46px;
     transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
   }
 
@@ -1963,127 +1902,6 @@
 
   .top-actions-menu__section button:disabled {
     opacity: 0.5;
-  }
-
-  .chip-scroller {
-    display: flex;
-    gap: 8px;
-    overflow-x: auto;
-    padding: 2px 2px 6px;
-    scrollbar-width: thin;
-  }
-
-  .filter-chip {
-    flex: 0 0 auto;
-    border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
-    background: color-mix(in srgb, var(--surface) 84%, transparent);
-    color: var(--text);
-    border-radius: 999px;
-    padding: 8px 12px;
-    font: inherit;
-    font-weight: 600;
-    font-size: 0.84rem;
-    display: inline-flex;
-    align-items: center;
-    gap: 8px;
-    line-height: 1;
-    white-space: nowrap;
-  }
-
-  .filter-chip span {
-    font-size: 0.74rem;
-    color: var(--text-muted);
-    padding: 2px 7px;
-    border-radius: 999px;
-    background: color-mix(in srgb, var(--surface-2) 76%, transparent);
-    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-  }
-
-  .filter-chip.is-active {
-    border-color: color-mix(in srgb, #ff3d00 32%, var(--border));
-    background: color-mix(in srgb, #ff3d00 11%, var(--surface));
-    box-shadow: 0 0 0 1px color-mix(in srgb, #ff3d00 14%, transparent);
-  }
-
-  .filter-chip.is-active span {
-    background: color-mix(in srgb, #ff3d00 14%, transparent);
-    border-color: color-mix(in srgb, #ff3d00 20%, transparent);
-    color: color-mix(in srgb, var(--text) 86%, #ff3d00);
-  }
-
-  .filter-chip-menu {
-    position: relative;
-    flex: 0 0 auto;
-  }
-
-  .filter-chip-menu > summary {
-    list-style: none;
-  }
-
-  .filter-chip-menu > summary::-webkit-details-marker {
-    display: none;
-  }
-
-  .filter-chip--menu {
-    cursor: pointer;
-  }
-
-  .filter-chip-menu[open] > summary {
-    border-color: color-mix(in srgb, var(--accent-2) 26%, var(--border));
-    background: color-mix(in srgb, var(--accent-2) 8%, var(--surface));
-  }
-
-  .filter-chip-menu__panel {
-    position: absolute;
-    left: 0;
-    top: calc(100% + 8px);
-    z-index: 35;
-    min-width: 220px;
-    max-width: 320px;
-    max-height: 300px;
-    overflow: auto;
-    border-radius: 12px;
-    border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
-    background: color-mix(in srgb, var(--surface) 96%, transparent);
-    box-shadow: var(--shadow);
-    padding: 6px;
-    display: grid;
-    gap: 4px;
-  }
-
-  .filter-chip-menu__panel button {
-    border: none;
-    background: transparent;
-    color: var(--text);
-    text-align: left;
-    font: inherit;
-    border-radius: 9px;
-    padding: 7px 9px;
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-  }
-
-  .filter-chip-menu__panel button:hover {
-    background: color-mix(in srgb, var(--surface-2) 84%, transparent);
-  }
-
-  .filter-chip-menu__panel button.is-active {
-    background: color-mix(in srgb, #ff3d00 8%, transparent);
-    box-shadow: inset 0 0 0 1px color-mix(in srgb, #ff3d00 16%, transparent);
-  }
-
-  .filter-chip-menu__panel button span {
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-  }
-
-  .filter-chip-menu__panel button em {
-    font-style: normal;
-    color: var(--text-muted);
-    font-size: 0.78rem;
   }
 
   .active-view-bar {
@@ -2234,12 +2052,10 @@
 
   .mini-ghost:focus-visible,
   .pill-btn:focus-visible,
-  .filter-chip:focus-visible,
   .active-view-chip:focus-visible,
   .search-bar__clear:focus-visible,
   .top-actions-menu__section button:focus-visible,
   .top-actions-menu__section a:focus-visible,
-  .filter-chip-menu__panel button:focus-visible,
   .row-menu__panel button:focus-visible {
     outline: none;
     box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-2) 14%, transparent);
@@ -2486,8 +2302,9 @@
 
   .selection-dock {
     border-radius: 16px;
-    border: 1px solid color-mix(in srgb, #ff3d00 16%, var(--border));
-    background: color-mix(in srgb, #ff3d00 4%, var(--surface));
+    border: 1px solid color-mix(in srgb, var(--accent-2) 18%, var(--border));
+    background:
+      linear-gradient(180deg, color-mix(in srgb, var(--accent-2) 4%, var(--surface)), color-mix(in srgb, var(--surface) 96%, transparent));
     padding: 10px;
     display: grid;
     gap: 8px;
@@ -2553,28 +2370,6 @@
     font-size: 0.9rem;
   }
 
-  .list-shell__meta {
-    margin-top: 8px;
-    display: flex;
-    gap: 6px;
-    flex-wrap: wrap;
-    color: var(--text-muted);
-    font-size: 0.76rem;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    font-weight: 700;
-  }
-
-  .list-shell__meta span {
-    display: inline-flex;
-    align-items: center;
-    gap: 6px;
-    padding: 4px 8px;
-    border-radius: 999px;
-    border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
-    background: color-mix(in srgb, var(--surface) 82%, transparent);
-  }
-
   .list-shell__header-actions {
     display: flex;
     gap: 8px;
@@ -2584,6 +2379,8 @@
   .channel-list {
     display: grid;
     gap: 8px;
+    position: relative;
+    isolation: isolate;
   }
 
   .channel-list.is-compact {
@@ -2593,12 +2390,15 @@
   .channel-row {
     display: grid;
     grid-template-columns: auto minmax(0, 1fr) auto;
-    gap: 12px;
+    gap: 14px;
     align-items: center;
     border-radius: 16px;
     border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
     background: color-mix(in srgb, var(--surface-2) 74%, var(--surface));
-    padding: 10px 12px;
+    padding: 12px;
+    position: relative;
+    overflow: visible;
+    z-index: 0;
     transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
   }
 
@@ -2611,11 +2411,29 @@
     border-color: color-mix(in srgb, var(--accent-2) 22%, var(--border));
     box-shadow: var(--shadow-soft);
     transform: translateY(-1px);
+    z-index: 2;
+  }
+
+  .channel-row:focus-within {
+    z-index: 5;
   }
 
   .channel-row.is-selected {
-    border-color: color-mix(in srgb, #ff3d00 24%, var(--border));
-    background: color-mix(in srgb, #ff3d00 5%, var(--surface));
+    border-color: color-mix(in srgb, var(--accent-2) 26%, var(--border));
+    background:
+      radial-gradient(480px 120px at 0% 0%, color-mix(in srgb, var(--accent-2) 8%, transparent), transparent 70%),
+      color-mix(in srgb, var(--surface) 94%, var(--surface-2));
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-2) 10%, transparent);
+  }
+
+  .channel-row.is-selected::before {
+    content: '';
+    position: absolute;
+    inset: 11px auto 11px 8px;
+    width: 2px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent-2) 62%, white);
+    opacity: 0.72;
   }
 
   .channel-row.is-editing {
@@ -2625,20 +2443,81 @@
   .channel-row__leading {
     display: flex;
     align-items: center;
-    gap: 10px;
+    gap: 14px;
     min-width: 0;
+    padding-left: 4px;
   }
 
-  .channel-row__leading input[type='checkbox'] {
-    width: 16px;
-    height: 16px;
+  .row-select {
+    position: relative;
+    width: 24px;
+    height: 24px;
+    flex: 0 0 24px;
+    display: grid;
+    place-items: center;
+    border-radius: 999px;
+    cursor: pointer;
+  }
+
+  .row-select input[type='checkbox'] {
+    position: absolute;
+    inset: 0;
     margin: 0;
-    accent-color: #ff3d00;
+    opacity: 0;
+    cursor: pointer;
+  }
+
+  .row-select__control {
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    display: grid;
+    place-items: center;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22);
+    transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease, transform 0.14s ease;
+  }
+
+  .row-select__control::after {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--accent-2) 84%, white);
+    transform: scale(0.2);
+    opacity: 0;
+    transition: transform 0.14s ease, opacity 0.14s ease;
+  }
+
+  .row-select input[type='checkbox']:checked + .row-select__control {
+    border-color: color-mix(in srgb, var(--accent-2) 34%, var(--border));
+    background: color-mix(in srgb, var(--accent-2) 10%, var(--surface));
+    box-shadow:
+      inset 0 0 0 1px color-mix(in srgb, var(--accent-2) 14%, transparent),
+      0 0 0 2px color-mix(in srgb, var(--accent-2) 7%, transparent);
+  }
+
+  .row-select input[type='checkbox']:checked + .row-select__control::after {
+    transform: scale(1);
+    opacity: 1;
+  }
+
+  .row-select:hover .row-select__control {
+    border-color: color-mix(in srgb, var(--accent-2) 22%, var(--border));
+    transform: translateY(-1px);
+  }
+
+  .row-select input[type='checkbox']:focus-visible + .row-select__control {
+    outline: none;
+    box-shadow:
+      0 0 0 3px color-mix(in srgb, var(--accent-2) 14%, transparent),
+      inset 0 1px 0 rgba(255, 255, 255, 0.22);
   }
 
   .channel-avatar {
-    width: 52px;
-    height: 52px;
+    width: 48px;
+    height: 48px;
     border-radius: 50%;
     object-fit: cover;
     border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
@@ -2662,7 +2541,7 @@
 
   .channel-meta {
     display: grid;
-    gap: 4px;
+    gap: 5px;
     min-width: 0;
   }
 
@@ -2675,34 +2554,12 @@
   }
 
   .channel-meta__line1 strong {
-    font-size: 1rem;
+    font-size: 1.02rem;
+    line-height: 1.15;
     min-width: 0;
     overflow: hidden;
     text-overflow: ellipsis;
     white-space: nowrap;
-  }
-
-  .channel-meta__line2 code {
-    display: inline-block;
-    max-width: 100%;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
-    border-radius: 999px;
-    padding: 4px 10px;
-    background: color-mix(in srgb, var(--surface) 84%, transparent);
-    color: var(--text-muted);
-    font-size: 0.78rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
-  }
-
-  .channel-meta__line3 {
-    display: flex;
-    gap: 10px;
-    flex-wrap: wrap;
-    color: var(--text-muted);
-    font-size: 0.8rem;
   }
 
   .channel-row__actions {
@@ -2711,6 +2568,8 @@
     justify-content: flex-end;
     gap: 8px;
     flex-wrap: wrap;
+    position: relative;
+    z-index: 2;
   }
 
   @media (hover: hover) and (pointer: fine) {
@@ -2750,6 +2609,7 @@
 
   .row-menu {
     position: relative;
+    z-index: 3;
   }
 
   .row-menu summary {
@@ -2766,12 +2626,16 @@
     background: color-mix(in srgb, var(--accent-2) 8%, var(--surface));
   }
 
+  .row-menu[open] {
+    z-index: 12;
+  }
+
   .row-menu__panel {
     position: absolute;
     right: 0;
     top: calc(100% + 6px);
-    min-width: 200px;
-    z-index: 30;
+    min-width: 220px;
+    z-index: 80;
     border-radius: 12px;
     border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
     background: color-mix(in srgb, var(--surface) 96%, transparent);
@@ -2789,6 +2653,7 @@
     font: inherit;
     padding: 8px 10px;
     border-radius: 9px;
+    white-space: nowrap;
   }
 
   .row-menu__panel button:hover:not(:disabled) {
@@ -2811,10 +2676,12 @@
     border: 1px solid var(--badge-border);
     background: var(--badge-bg);
     color: var(--text);
-    padding: 4px 9px;
-    font-size: 0.75rem;
+    padding: 4px 8px;
+    font-size: 0.72rem;
     font-weight: 700;
     line-height: 1;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
     white-space: nowrap;
   }
 
@@ -2824,8 +2691,8 @@
   }
 
   .source-pill--import {
-    border-color: color-mix(in srgb, var(--accent-2) 28%, var(--border));
-    background: color-mix(in srgb, var(--accent-2) 8%, transparent);
+    border-color: color-mix(in srgb, var(--accent-2) 22%, var(--border));
+    background: color-mix(in srgb, var(--accent-2) 6%, transparent);
   }
 
   .source-pill--connector {
@@ -2856,6 +2723,151 @@
     display: flex;
     gap: 8px;
     flex-wrap: wrap;
+  }
+
+  .pagination-strip__controls {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-left: auto;
+  }
+
+  .footer-picker {
+    position: relative;
+    flex: 0 0 auto;
+  }
+
+  .footer-picker > summary {
+    list-style: none;
+  }
+
+  .footer-picker > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .footer-picker__summary {
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    min-height: 42px;
+    border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    padding: 5px 10px 5px 12px;
+    color: var(--text-muted);
+    cursor: pointer;
+    user-select: none;
+    transition: border-color 0.14s ease, background 0.14s ease, box-shadow 0.14s ease;
+  }
+
+  .footer-picker__summary::after {
+    content: '';
+    width: 7px;
+    height: 7px;
+    border-right: 1.5px solid color-mix(in srgb, var(--text-muted) 90%, transparent);
+    border-bottom: 1.5px solid color-mix(in srgb, var(--text-muted) 90%, transparent);
+    transform: rotate(45deg) translateY(-1px);
+    margin-left: 2px;
+    transition: transform 0.14s ease;
+  }
+
+  .footer-picker[open] > .footer-picker__summary {
+    border-color: color-mix(in srgb, var(--accent-2) 24%, var(--border));
+    background: color-mix(in srgb, var(--accent-2) 8%, var(--surface));
+    box-shadow: 0 0 0 1px color-mix(in srgb, var(--accent-2) 8%, transparent);
+  }
+
+  .footer-picker[open] > .footer-picker__summary::after {
+    transform: rotate(225deg) translateY(1px);
+  }
+
+  .footer-picker__label {
+    font-size: 0.78rem;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    white-space: nowrap;
+  }
+
+  .footer-picker__value {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 2ch;
+    padding: 4px 10px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+    background: color-mix(in srgb, var(--surface-2) 86%, transparent);
+    color: var(--text);
+    font-size: 0.84rem;
+    font-weight: 600;
+    line-height: 1;
+  }
+
+  .footer-picker__panel {
+    position: absolute;
+    right: 0;
+    bottom: calc(100% + 8px);
+    z-index: 40;
+    min-width: 150px;
+    max-width: min(240px, 80vw);
+    max-height: 260px;
+    overflow: auto;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    box-shadow: var(--shadow);
+    padding: 6px;
+    display: grid;
+    gap: 4px;
+  }
+
+  .footer-picker__panel--page {
+    min-width: 120px;
+  }
+
+  .footer-picker__panel--size {
+    min-width: 140px;
+  }
+
+  .footer-picker__option {
+    border: none;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    font: inherit;
+    border-radius: 9px;
+    padding: 8px 10px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    cursor: pointer;
+  }
+
+  .footer-picker__option:hover {
+    background: color-mix(in srgb, var(--surface-2) 84%, transparent);
+  }
+
+  .footer-picker__option.is-active {
+    background: color-mix(in srgb, var(--accent-2) 8%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent-2) 16%, transparent);
+  }
+
+  .footer-picker__option span {
+    font-weight: 600;
+  }
+
+  .footer-picker__option em {
+    font-style: normal;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+  }
+
+  .footer-picker > summary:focus-visible,
+  .footer-picker__option:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-2) 14%, transparent);
   }
 
   .subtle-pill {
@@ -3062,9 +3074,24 @@
       grid-template-columns: repeat(2, minmax(0, 1fr));
     }
 
-    .channel-meta__line3 {
-      flex-direction: column;
-      gap: 2px;
+    .pagination-strip__controls {
+      width: 100%;
+      justify-content: space-between;
+    }
+
+    .footer-picker {
+      flex: 1 1 calc(50% - 4px);
+    }
+
+    .footer-picker__summary {
+      width: 100%;
+      justify-content: space-between;
+    }
+
+    .footer-picker__panel {
+      left: 0;
+      right: 0;
+      width: auto;
     }
 
     .row-menu__panel {

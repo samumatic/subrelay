@@ -1,8 +1,3 @@
-import { env as publicEnv } from '$env/dynamic/public';
-import { env as privateEnv } from '$env/dynamic/private';
-
-const apiBase = privateEnv.API_BASE_URL || publicEnv.PUBLIC_API_BASE_URL || 'http://localhost:8080';
-
 export const load = async ({ fetch }) => {
   const safeFetch = async (url: string) => {
     try {
@@ -13,8 +8,8 @@ export const load = async ({ fetch }) => {
   };
 
   const [connectorsRes, previewRes] = await Promise.all([
-    safeFetch(`${apiBase}/api/connectors`),
-    safeFetch(`${apiBase}/api/sync/preview`)
+    safeFetch('/relay/api/connectors'),
+    safeFetch('/relay/api/sync/preview')
   ]);
 
   const connectorsPayload = connectorsRes?.ok ? await connectorsRes.json() : { connectors: [] };

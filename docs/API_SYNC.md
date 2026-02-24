@@ -1,28 +1,68 @@
 # SubRelay API Integration Guide
 
-This document explains how another project can synchronize subscriptions with SubRelay.
+This guide explains how external applications can read from and synchronize with SubRelay.
 
-SubRelay currently ships with:
+SubRelay exposes a JSON sync API for programmatic integrations and a file import API for app export files (YouTube, NewPipe, FreeTube, Invidious, TubeShelf-compatible, CSV/TXT lists).
 
-- no API authentication by default
-- `Access-Control-Allow-Origin: *` (open CORS)
+## Overview
 
-That makes local integration easy, but do not expose it on the public internet without a reverse proxy, VPN, or other access control.
-
-## What to use
+Use these endpoints for integrations:
 
 - `GET /api/sync/capabilities`
-  - discover supported sync modes, limits, and file-import formats
+  - Discover auth requirements, limits, modes, and supported file import formats.
 - `GET /api/sync/subscriptions`
-  - export SubRelay's canonical subscription list
+  - Export SubRelay's canonical subscription list.
 - `POST /api/sync/subscriptions`
-  - send subscriptions to SubRelay (default is additive merge)
+  - Sync JSON payloads into SubRelay (default: additive merge).
 - `POST /api/imports/auto`
-  - upload export/backup files (YouTube, NewPipe, FreeTube, Invidious, TubeShelf-compatible, CSV/TXT)
+  - Upload export/backup files with auto-detection.
 
-## Base response model
+## Authentication (default required)
 
-SubRelay's canonical subscription object looks like:
+SubRelay requires authentication for backend `/api/*` endpoints by default.
+
+Use a user API key generated in the web UI:
+
+1. Sign in to SubRelay.
+2. Open `Settings`.
+3. In the `Account` tab, open `API keys`.
+4. Generate a key.
+5. Copy it immediately (the plain key is shown once).
+
+Send the key in either header:
+
+- `Authorization: Bearer <key>` (recommended)
+- `X-API-Key: <key>`
+
+Example:
+
+```bash
+export SUBRELAY_URL='http://localhost:8080'
+export SUBRELAY_API_KEY='srk_...'
+
+curl -s "$SUBRELAY_URL/api/sync/capabilities" \
+  -H "Authorization: Bearer $SUBRELAY_API_KEY" | jq
+```
+
+Notes:
+
+- CORS is permissive (`*`), but auth is still required.
+- The SubRelay web app uses an internal proxy auth header for signed-in users; external integrations should use user API keys only.
+
+## Quick Start (recommended flow)
+
+1. `GET /api/sync/capabilities`
+   - Discover limits and supported modes.
+2. `GET /api/sync/subscriptions`
+   - Read the current canonical list (optional, but useful for previews/compare).
+3. `POST /api/sync/subscriptions?mode=preview`
+   - Validate payload and inspect diff without saving.
+4. `POST /api/sync/subscriptions`
+   - Apply additive merge (default), or use `mode=replace` if your app is the source of truth.
+
+## Canonical Subscription Object
+
+SubRelay stores subscriptions in a canonical format similar to:
 
 ```json
 {
@@ -34,51 +74,89 @@ SubRelay's canonical subscription object looks like:
 }
 ```
 
-For synchronization, `channelId` is the primary key used for duplicate detection.
+For deduplication and sync matching, SubRelay uses `channelId` as the primary key (falling back to internal IDs only when necessary).
 
-## 1) Discover capabilities
+## Endpoint Details
 
-```bash
-curl -s http://localhost:8080/api/sync/capabilities | jq
-```
+### 1) `GET /api/sync/capabilities`
 
-This returns:
+Returns integration metadata, including:
 
-- supported sync modes (`merge`, `replace`, `preview`)
-- JSON payload size limit (10 MB)
-- supported application/file formats for `POST /api/imports/auto`
-- current auth/CORS posture
+- auth requirements
+- supported sync modes
+- JSON payload size limit
+- file import endpoint and supported applications/formats
+- generated timestamp
 
-## 2) Export subscriptions from SubRelay
-
-### Canonical export (full objects)
+Example:
 
 ```bash
-curl -s http://localhost:8080/api/sync/subscriptions | jq
+curl -s "$SUBRELAY_URL/api/sync/capabilities" \
+  -H "Authorization: Bearer $SUBRELAY_API_KEY" | jq
 ```
 
-### ID-only export (lightweight)
+Important response fields:
+
+- `sync.defaultMode`
+- `sync.supportedModes`
+- `sync.maxJSONPayloadBytes`
+- `sync.mergeBehavior`
+- `fileImports.endpoint`
+- `fileImports.supportedApplications`
+- `auth.authentication`
+
+### 2) `GET /api/sync/subscriptions`
+
+Exports the current canonical list.
+
+### Full canonical export (default)
 
 ```bash
-curl -s "http://localhost:8080/api/sync/subscriptions?shape=ids" | jq
+curl -s "$SUBRELAY_URL/api/sync/subscriptions" \
+  -H "Authorization: Bearer $SUBRELAY_API_KEY" | jq
 ```
 
-This is useful when your application only needs channel IDs for comparison.
+Response includes:
 
-## 3) Send subscriptions to SubRelay (JSON sync)
+- `status`
+- `shape` (`canonical`)
+- `count`
+- `exportedAt`
+- `subscriptions`
+- `schema`
 
-`POST /api/sync/subscriptions` accepts JSON and auto-detects common app payload shapes.
+### Channel ID-only export
+
+Use `shape=ids` when your app only needs channel IDs.
+
+```bash
+curl -s "$SUBRELAY_URL/api/sync/subscriptions?shape=ids" \
+  -H "Authorization: Bearer $SUBRELAY_API_KEY" | jq
+```
+
+Response includes:
+
+- `status`
+- `shape` (`ids`)
+- `count`
+- `exportedAt`
+- `channelIds`
+
+### 3) `POST /api/sync/subscriptions` (JSON Sync)
+
+This endpoint accepts JSON payloads and auto-detects common export/sync shapes.
 
 ### Default behavior: additive merge
 
-If you do not pass a mode, SubRelay uses `merge`:
+If no mode is provided, SubRelay uses merge mode:
 
 - keeps existing channels
 - adds new channels
-- skips duplicates already present in SubRelay
+- skips duplicates already present
 
 ```bash
-curl -s -X POST http://localhost:8080/api/sync/subscriptions \
+curl -s -X POST "$SUBRELAY_URL/api/sync/subscriptions" \
+  -H "Authorization: Bearer $SUBRELAY_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "source": "myapp",
@@ -89,12 +167,20 @@ curl -s -X POST http://localhost:8080/api/sync/subscriptions \
   }' | jq
 ```
 
-### Preview (no changes written)
+### Preview (dry-run, no write)
 
-Use `mode=preview` (or `preview=true`) to compute the diff without saving:
+Preview computes the diff without saving changes.
+
+You can request it via:
+
+- `?mode=preview`
+- `?preview=true`
+- body field `"preview": true`
+- body field `"dryRun": true`
 
 ```bash
-curl -s -X POST "http://localhost:8080/api/sync/subscriptions?mode=preview" \
+curl -s -X POST "$SUBRELAY_URL/api/sync/subscriptions?mode=preview" \
+  -H "Authorization: Bearer $SUBRELAY_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "subscriptions": [
@@ -105,10 +191,13 @@ curl -s -X POST "http://localhost:8080/api/sync/subscriptions?mode=preview" \
 
 ### Replace mode (overwrite canonical list)
 
-Use `mode=replace` when your application is the source of truth and you want SubRelay to match it exactly:
+Use `replace` only when your integration is the source of truth.
+
+SubRelay will make the canonical list match the provided payload, so channels missing from the payload are removed.
 
 ```bash
-curl -s -X POST "http://localhost:8080/api/sync/subscriptions?mode=replace" \
+curl -s -X POST "$SUBRELAY_URL/api/sync/subscriptions?mode=replace" \
+  -H "Authorization: Bearer $SUBRELAY_API_KEY" \
   -H "Content-Type: application/json" \
   -d '{
     "source": "myapp",
@@ -118,74 +207,193 @@ curl -s -X POST "http://localhost:8080/api/sync/subscriptions?mode=replace" \
   }' | jq
 ```
 
-## Accepted JSON payload shapes (compatibility)
+### Supported mode aliases
 
-SubRelay's JSON sync endpoint is intentionally flexible and accepts:
+SubRelay normalizes several aliases:
 
-- SubRelay-like payloads (`subscriptions`, `channels`, `items`, `data`, `entries`)
-- raw arrays of channel objects
-- raw arrays of channel IDs / URLs
-- nested objects where the subscription array is not at the root
-- older/legacy field names commonly used by apps and exports
+- `merge`: `merge`, `add`, `additive`
+- `replace`: `replace`, `overwrite`
+- `preview`: `preview`, `dryrun`, `dry-run`
 
-Commonly recognized channel ID fields include:
+Invalid modes return:
+
+- `400` with `{"error":"unsupported sync mode (use merge, replace, or preview)"}`
+
+### Request controls (query or JSON body)
+
+Accepted controls:
+
+- `mode` (string)
+- `source` (string)
+- `preview` (bool)
+- `dryRun` (bool)
+
+`source` is a hint used for parsing/detection and metadata tagging.
+
+## JSON Payload Compatibility (Backwards Compatible)
+
+`POST /api/sync/subscriptions` is intentionally flexible and supports many legacy/current JSON shapes.
+
+Accepted shapes include:
+
+- canonical SubRelay payloads (`subscriptions`)
+- arrays of objects
+- arrays of IDs / URLs
+- nested objects with subscription arrays under keys like `subscriptions`, `channels`, `items`, `data`, `entries`
+- generic JSON exports with nested subscription-like structures
+
+Common recognized channel ID / URL fields include:
 
 - `channelId`, `channel_id`, `channelID`
 - `ucid`
 - `authorId`, `author_id`
 - `_id`
 - `url`, `channelUrl`, `authorUrl`, `xmlUrl`
-- nested variants in `channel`, `snippet`, `resourceId`, `metadata`
+- nested variants inside objects like `channel`, `snippet`, `resourceId`, `metadata`
 
-This is designed to remain compatible with exports and sync payloads from:
+Compatibility targets include:
 
-- Invidious (current and older JSON variants)
-- FreeTube (legacy JSON variants such as `_id`, `channelName`)
+- Invidious (current + older JSON variants)
+- FreeTube (including legacy key variants like `_id`, `channelName`)
 - TubeShelf-style JSON payloads
-- generic app-specific JSON payloads that include channel IDs/URLs
+- app-specific JSON payloads that still include channel IDs or channel URLs
 
-## 4) Upload export files instead of JSON (all supported import formats)
+## Sync Response Semantics (`POST /api/sync/subscriptions`)
 
-If your project exports a file rather than JSON sync payloads, use `POST /api/imports/auto` with multipart upload.
+Typical response fields:
 
-Supported applications/formats include:
+- `status` (`synced` or `preview`)
+- `applied` (`true` if written, `false` for preview)
+- `requestedMode` (what the client asked for)
+- `mode` (normalized mode used internally; preview maps to merge dry-run)
+- `detectedSource`
+- `detectedFormat` (`json`)
+- `receivedAt`
+- `inputCount`
+- `resultCount`
+- `diff`
+- `warnings` (optional)
 
-- YouTube / Google Takeout (`.opml`, `.xml`)
-- NewPipe (`.zip`, `.db`, `.sqlite`, `.json`)
-- FreeTube (`.json`)
-- Invidious (`.json`)
-- TubeShelf-compatible (`.json`)
-- Generic channel lists (`.csv`, `.txt`, `.list`)
+### Diff object shape
 
-Example:
+`diff.summary` includes:
+
+- `totalBefore`
+- `totalAfter`
+- `added`
+- `removed`
+- `updated`
+- `unchanged`
+
+`diff` may also include:
+
+- `added[]`
+- `removed[]`
+- `updated[]` (`{ before, after }`)
+- `unchangedSample[]` (sample up to 20)
+
+### 4) `POST /api/imports/auto` (File Upload Imports)
+
+Use this when your app exports files instead of JSON sync payloads.
+
+Request format:
+
+- `multipart/form-data`
+- file field name: `file`
 
 ```bash
-curl -s -X POST http://localhost:8080/api/imports/auto \
+curl -s -X POST "$SUBRELAY_URL/api/imports/auto" \
+  -H "Authorization: Bearer $SUBRELAY_API_KEY" \
   -F "file=@subscriptions.json" | jq
 ```
 
-Current upload limit for `POST /api/imports/auto` is 10 MB.
+### Supported applications / file formats
 
-## Sync response semantics
+- YouTube / Google Takeout: `.opml`, `.xml`
+- NewPipe: `.zip`, `.db`, `.sqlite`, `.json`
+- FreeTube: `.json`
+- Invidious: `.json`
+- TubeShelf-compatible: `.json`
+- Generic channel lists: `.csv`, `.txt`, `.list`
 
-`POST /api/sync/subscriptions` returns a diff summary and samples, including:
+### Upload limit
 
-- `diff.summary.added`
-- `diff.summary.removed`
-- `diff.summary.updated`
-- `diff.summary.unchanged`
+- `POST /api/imports/auto`: 10 MB max upload
+- `POST /api/sync/subscriptions`: 10 MB max JSON body
 
-It also returns:
+### Admin controls may block imports
 
-- `warnings` (duplicates ignored, malformed entries skipped, etc.)
-- `detectedSource` (best-effort source detection)
-- `mode` and `requestedMode`
-- `applied` (`false` for preview)
+Depending on server settings, file imports can be disabled by admin:
 
-## Integration recommendations
+- OPML/YouTube imports disabled
+- companion/app backup imports disabled
+- all imports disabled
 
-- Use `GET /api/sync/capabilities` at startup to detect limits and supported modes.
-- Use `mode=preview` before `mode=replace` if data loss is possible.
-- Prefer `merge` unless your system is the clear source of truth.
-- Keep payloads under 10 MB; chunk large sync jobs if needed.
-- Put SubRelay behind auth if multiple users or untrusted networks can reach it.
+In those cases, SubRelay returns `403`.
+
+## Error Handling
+
+Common statuses for sync and import endpoints:
+
+- `200` success
+- `400` invalid payload / unsupported mode / no subscriptions found / format problems
+- `401` missing or invalid API key
+- `403` feature disabled by admin (especially imports)
+- `405` wrong HTTP method
+- `500` server/storage error
+
+Examples:
+
+- `{"error":"api key required"}`
+- `{"error":"invalid api key"}`
+- `{"error":"request body exceeds 10 MB limit"}`
+- `{"error":"no subscriptions found in sync payload"}`
+- `{"error":"unsupported import format"}`
+
+## Integration Patterns (Recommended)
+
+### Safe sync pattern (most apps)
+
+Use this when your app is not the sole source of truth:
+
+1. `POST /api/sync/subscriptions?mode=preview`
+2. Review `diff.summary` and warnings
+3. `POST /api/sync/subscriptions` (default merge)
+
+This avoids accidental deletions and preserves channels added elsewhere.
+
+### Source-of-truth pattern (single owner)
+
+Use this when your app should fully control SubRelay:
+
+1. `POST /api/sync/subscriptions?mode=preview`
+2. Confirm `removed` count is expected
+3. `POST /api/sync/subscriptions?mode=replace`
+
+### Read-only consumer pattern
+
+If your app only needs canonical subscriptions:
+
+1. `GET /api/sync/subscriptions?shape=ids`
+2. Cache IDs locally
+3. Poll at a reasonable interval or trigger on your own schedule
+
+## Security & Operations
+
+- Treat API keys as secrets.
+- Store keys server-side when possible.
+- Use `Authorization: Bearer` instead of embedding keys in URLs.
+- Rotate/revoke keys in `Settings -> Account -> API keys` when an integration is retired.
+- Prefer a reverse proxy / VPN / private network when exposing SubRelay beyond localhost.
+- Use `preview` before `replace` in automated jobs that can delete data.
+- Keep payloads under 10 MB (split large sync jobs if needed).
+
+## Testing Checklist for New Integrations
+
+- Can authenticate with generated user API key
+- Can read `GET /api/sync/capabilities`
+- Can parse `GET /api/sync/subscriptions` canonical export
+- Can send `preview` sync and inspect `diff.summary`
+- Can apply `merge` sync safely
+- Handles `401`, `403`, `400` gracefully
+- Retries only idempotent reads (avoid blind retries on writes without inspection)

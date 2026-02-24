@@ -2,7 +2,9 @@ package httpapi
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
+	"path/filepath"
 	"time"
 
 	"github.com/samumatic/subrelay/backend/internal/model"
@@ -12,19 +14,26 @@ import (
 type Server struct {
 	store   store.Store
 	dataDir string
+	auth    *apiAuthenticator
 }
 
 type Config struct {
-	DataDir string
+	DataDir           string
+	InternalAPISecret string
 }
 
-func NewServer(store store.Store, cfg Config) *Server {
+func NewServer(store store.Store, cfg Config) (*Server, error) {
 	dataDir := cfg.DataDir
 	if dataDir == "" {
 		dataDir = "data"
 	}
 
-	return &Server{store: store, dataDir: dataDir}
+	auth, err := newAPIAuthenticator(filepath.Join(dataDir, "subrelay.sqlite"), cfg.InternalAPISecret)
+	if err != nil {
+		return nil, fmt.Errorf("failed to initialize api auth: %w", err)
+	}
+
+	return &Server{store: store, dataDir: dataDir, auth: auth}, nil
 }
 
 func (s *Server) Routes() http.Handler {
@@ -54,7 +63,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/connectors/tubeshelf/pull", s.handleTubeShelfPull)
 	mux.HandleFunc("/api/connectors/tubeshelf/push", s.handleTubeShelfPush)
 
-	return withCORS(mux)
+	return withCORS(s.withAPIAuth(mux))
 }
 
 func (s *Server) handleRoot(w http.ResponseWriter, r *http.Request) {

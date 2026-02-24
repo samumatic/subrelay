@@ -1,5 +1,6 @@
 import type { RequestHandler } from './$types';
 import { env as privateEnv } from '$env/dynamic/private';
+import { getInternalAPIProxyHeaders } from '$lib/api-keys.server';
 
 const defaultApiBase = 'http://127.0.0.1:8080';
 
@@ -13,6 +14,12 @@ async function proxy(request: Request, path: string, search: string) {
   const headers = new Headers(request.headers);
   headers.delete('host');
   headers.delete('connection');
+  headers.delete('cookie');
+
+  const internalHeaders = getInternalAPIProxyHeaders();
+  for (const [name, value] of Object.entries(internalHeaders)) {
+    headers.set(name, value);
+  }
 
   const init: RequestInit & { duplex?: 'half' } = {
     method: request.method,
@@ -55,7 +62,10 @@ async function proxy(request: Request, path: string, search: string) {
   }
 }
 
-const handler: RequestHandler = async ({ request, params, url }) => {
+const handler: RequestHandler = async ({ request, params, url, locals }) => {
+  if (!locals.user?.id) {
+    return Response.json({ error: 'unauthorized' }, { status: 401 });
+  }
   const path = params.path || '';
   return proxy(request, path, url.search);
 };

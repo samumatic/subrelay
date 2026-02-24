@@ -51,6 +51,13 @@
   let selfPasswordUpdating = false;
   let selfStatus = 'idle';
   let selfMessage = '';
+  let apiKeys = [];
+  let apiKeysLoading = true;
+  let apiKeyStatus = 'idle';
+  let apiKeyMessage = '';
+  let apiKeyName = '';
+  let apiKeyCreating = false;
+  let newlyCreatedAPIKey = '';
   let newUser = {
     name: '',
     email: '',
@@ -405,6 +412,85 @@
     }
   };
 
+  const loadAPIKeys = async () => {
+    apiKeysLoading = true;
+    apiKeyStatus = 'idle';
+    apiKeyMessage = '';
+    try {
+      const res = await fetch('/api/user/api-keys');
+      const payload = await res.json();
+      if (!res.ok) {
+        throw new Error(payload?.error || 'Failed to load API keys.');
+      }
+      apiKeys = payload?.keys ?? [];
+    } catch (error) {
+      apiKeyStatus = 'error';
+      apiKeyMessage = error?.message || 'Failed to load API keys.';
+    } finally {
+      apiKeysLoading = false;
+    }
+  };
+
+  const createAPIKey = async () => {
+    apiKeyCreating = true;
+    apiKeyStatus = 'idle';
+    apiKeyMessage = '';
+    newlyCreatedAPIKey = '';
+    try {
+      const res = await fetch('/api/user/api-keys', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: apiKeyName })
+      });
+      const payload = await res.json();
+      if (!res.ok) {
+        throw new Error(payload?.error || 'Failed to create API key.');
+      }
+      newlyCreatedAPIKey = payload?.apiKey || '';
+      apiKeys = [payload?.key, ...apiKeys].filter(Boolean);
+      apiKeyName = '';
+      apiKeyStatus = 'success';
+      apiKeyMessage = 'API key created. Copy it now. It will not be shown again.';
+    } catch (error) {
+      apiKeyStatus = 'error';
+      apiKeyMessage = error?.message || 'Failed to create API key.';
+    } finally {
+      apiKeyCreating = false;
+    }
+  };
+
+  const revokeAPIKey = async (keyId) => {
+    apiKeyStatus = 'idle';
+    apiKeyMessage = '';
+    try {
+      const res = await fetch(`/api/user/api-keys/${keyId}`, { method: 'DELETE' });
+      const payload = await res.json();
+      if (!res.ok) {
+        throw new Error(payload?.error || 'Failed to revoke API key.');
+      }
+      apiKeys = apiKeys.map((key) =>
+        key.id === keyId ? { ...key, active: false, revokedAt: new Date().toISOString() } : key
+      );
+      apiKeyStatus = 'success';
+      apiKeyMessage = 'API key revoked.';
+    } catch (error) {
+      apiKeyStatus = 'error';
+      apiKeyMessage = error?.message || 'Failed to revoke API key.';
+    }
+  };
+
+  const copyAPIKey = async () => {
+    if (!browser || !newlyCreatedAPIKey) return;
+    try {
+      await navigator.clipboard.writeText(newlyCreatedAPIKey);
+      apiKeyStatus = 'success';
+      apiKeyMessage = 'API key copied to clipboard.';
+    } catch {
+      apiKeyStatus = 'error';
+      apiKeyMessage = 'Could not copy API key. Copy it manually.';
+    }
+  };
+
   const formatDate = (value) => {
     if (!value) return '—';
     const date = new Date(value);
@@ -476,6 +562,7 @@
   };
 
   onMount(() => {
+    loadAPIKeys();
     if (isAdmin) {
       loadSettings();
       loadUsers();
@@ -557,6 +644,74 @@
       </div>
       <ThemeToggle />
     </label>
+  </div>
+  <div class="card">
+    <span>Developer</span>
+    <h3>API keys</h3>
+    <p class="helper">Create personal API keys for external apps that sync with SubRelay.</p>
+    {#if apiKeyMessage}
+      <div class={`notice ${apiKeyStatus === 'success' ? 'notice--success' : ''}`}>{apiKeyMessage}</div>
+    {/if}
+    {#if newlyCreatedAPIKey}
+      <div class="notice notice--success">
+        <strong>New key (shown once)</strong>
+        <code class="api-key-token">{newlyCreatedAPIKey}</code>
+        <div class="api-key-actions">
+          <button type="button" class="btn ghost" on:click={copyAPIKey}>Copy</button>
+          <button type="button" class="btn ghost" on:click={() => (newlyCreatedAPIKey = '')}>Hide</button>
+        </div>
+      </div>
+    {/if}
+    <div class="user-create-grid">
+      <label class="field">
+        Key name
+        <input
+          type="text"
+          bind:value={apiKeyName}
+          placeholder="My integration"
+          maxlength="80"
+          autocomplete="off"
+        />
+        <small class="helper">Used only for identification in your account.</small>
+      </label>
+    </div>
+    <button type="button" class="btn primary" on:click={createAPIKey} disabled={apiKeyCreating}>
+      {apiKeyCreating ? 'Creating…' : 'Generate API key'}
+    </button>
+    <div class="list">
+      {#if apiKeysLoading}
+        <div class="list-item">
+          <div class="list-item__meta">
+            <strong>Loading API keys…</strong>
+          </div>
+        </div>
+      {:else if apiKeys.length === 0}
+        <div class="list-item">
+          <div class="list-item__meta">
+            <strong>No API keys yet</strong>
+            <small>Create one to use `Authorization: Bearer &lt;key&gt;` with the SubRelay API.</small>
+          </div>
+        </div>
+      {:else}
+        {#each apiKeys as key}
+          <div class="list-item">
+            <div class="list-item__meta">
+              <strong>{key.name}</strong>
+              <small>{key.keyPrefix} • Created {formatDate(key.createdAt)} • Last used {formatDate(key.lastUsedAt)}</small>
+              {#if key.revokedAt}
+                <small>Revoked {formatDate(key.revokedAt)}</small>
+              {/if}
+            </div>
+            <div class="api-key-row-actions">
+              <span class={`badge ${key.active ? 'secondary' : ''}`}>{key.active ? 'Active' : 'Revoked'}</span>
+              {#if key.active}
+                <button type="button" class="btn ghost" on:click={() => revokeAPIKey(key.id)}>Revoke</button>
+              {/if}
+            </div>
+          </div>
+        {/each}
+      {/if}
+    </div>
   </div>
 {/if}
 

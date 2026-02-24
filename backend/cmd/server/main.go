@@ -31,9 +31,22 @@ func main() {
 		log.Fatalf("failed to initialize sqlite store: %v", err)
 	}
 
+	internalAPISecret := os.Getenv("SUBRELAY_INTERNAL_API_SECRET")
+	if internalAPISecret == "" {
+		internalAPISecret = os.Getenv("AUTH_SECRET")
+	}
+
+	apiServer, err := httpapi.NewServer(store, httpapi.Config{
+		DataDir:           dataDir,
+		InternalAPISecret: internalAPISecret,
+	})
+	if err != nil {
+		log.Fatalf("failed to initialize http api server: %v", err)
+	}
+
 	server := &http.Server{
 		Addr:              ":" + port,
-		Handler:           httpapi.NewServer(store, httpapi.Config{DataDir: dataDir}).Routes(),
+		Handler:           apiServer.Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 
