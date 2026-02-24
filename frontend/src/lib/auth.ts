@@ -2,6 +2,7 @@ import { APIError, betterAuth } from 'better-auth';
 import { getMigrations } from 'better-auth/db';
 import { genericOAuth } from 'better-auth/plugins';
 import { sveltekitCookies } from 'better-auth/svelte-kit';
+import { createHash } from 'node:crypto';
 import { mkdir } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { building } from '$app/environment';
@@ -98,12 +99,14 @@ if (oidcProvider) {
   );
 }
 
+const buildFallbackSecret = building
+  ? createHash('sha256').update('subrelay-build-fallback-secret').digest('hex')
+  : undefined;
+
 const authSecret =
   privateEnv.BETTER_AUTH_SECRET ||
   privateEnv.AUTH_SECRET ||
-  (building
-    ? 'BUILD_AUTH_FALLBACK_REDACTED'
-    : undefined);
+  buildFallbackSecret;
 
 const authConfig = {
   appName: 'SubRelay',

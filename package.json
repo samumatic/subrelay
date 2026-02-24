@@ -6,8 +6,8 @@
     "install:frontend": "bun install --cwd frontend",
     "install:all": "bun install && bun install --cwd frontend",
     "ensure:frontend": "cd frontend && (test -d node_modules/@sveltejs/kit || bun install) && bun run sync",
-    "dev": "bun run ensure:frontend && bunx concurrently -n web,api -c cyan,magenta \"cd frontend && BETTER_AUTH_SECRET=DEV_AUTH_SECRET_REDACTED AUTH_SECRET=DEV_AUTH_SECRET_REDACTED APP_URL=http://localhost:5173 SUBRELAY_DATA_DIR=../backend/data bun run dev\" \"SUBRELAY_DATA_DIR=data go -C backend run ./cmd/server\"",
-    "dev:frontend": "bun run ensure:frontend && cd frontend && BETTER_AUTH_SECRET=DEV_AUTH_SECRET_REDACTED AUTH_SECRET=DEV_AUTH_SECRET_REDACTED APP_URL=http://localhost:5173 SUBRELAY_DATA_DIR=../backend/data bun run dev",
+    "dev": "bun run ensure:frontend && bunx concurrently -n web,api -c cyan,magenta \"SECRET=$(node -e \\\"console.log(require('node:crypto').randomBytes(32).toString('hex'))\\\"); cd frontend && BETTER_AUTH_SECRET=$SECRET AUTH_SECRET=$SECRET APP_URL=http://localhost:5173 SUBRELAY_DATA_DIR=../backend/data bun run dev\" \"SUBRELAY_DATA_DIR=data go -C backend run ./cmd/server\"",
+    "dev:frontend": "bun run ensure:frontend && SECRET=$(node -e \"console.log(require('node:crypto').randomBytes(32).toString('hex'))\") && cd frontend && BETTER_AUTH_SECRET=$SECRET AUTH_SECRET=$SECRET APP_URL=http://localhost:5173 SUBRELAY_DATA_DIR=../backend/data bun run dev",
     "dev:backend": "SUBRELAY_DATA_DIR=data go -C backend run ./cmd/server"
   },
   "devDependencies": {
