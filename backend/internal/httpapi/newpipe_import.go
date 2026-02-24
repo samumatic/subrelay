@@ -26,7 +26,12 @@ import (
 	"github.com/samumatic/subrelay/backend/internal/store"
 )
 
-const maxNewPipeUploadSize = 200 << 20
+const (
+	maxNewPipeUploadSize           = 200 << 20
+	maxNewPipeZipEntryExtractSize  = 128 << 20
+	maxNewPipeZipTotalExtractSize  = 256 << 20
+	maxNewPipeZipExpansionRatioMax = 200
+)
 
 type newPipeImportResult struct {
 	Status            string            `json:"status"`
@@ -262,6 +267,7 @@ func extractNewPipeZip(sourcePath, importDir string) (extractionResult, error) {
 
 	result := extractionResult{}
 	seen := map[string]bool{}
+	var totalExtracted int64
 
 	for _, file := range reader.File {
 		if file.FileInfo().IsDir() {
@@ -274,11 +280,35 @@ func extractNewPipeZip(sourcePath, importDir string) (extractionResult, error) {
 			if seen[base] {
 				continue
 			}
+			if file.UncompressedSize64 > maxNewPipeZipEntryExtractSize {
+				return extractionResult{}, clientError{msg: base + " exceeds supported extracted size limit"}
+			}
+			if file.UncompressedSize64 > 0 && file.CompressedSize64 > 0 {
+				ratio := file.UncompressedSize64 / file.CompressedSize64
+				if ratio > maxNewPipeZipExpansionRatioMax {
+					return extractionResult{}, clientError{msg: "zip entry compression ratio is too large"}
+				}
+			}
+			if totalExtracted+int64(file.UncompressedSize64) > maxNewPipeZipTotalExtractSize {
+				return extractionResult{}, clientError{msg: "zip export exceeds supported extracted size limit"}
+			}
+
 			storedName := base
 			dest := filepath.Join(importDir, storedName)
-			if err := extractZipFile(file, dest); err != nil {
+			remainingTotal := maxNewPipeZipTotalExtractSize - totalExtracted
+			entryLimit := int64(maxNewPipeZipEntryExtractSize)
+			if remainingTotal < entryLimit {
+				entryLimit = remainingTotal
+			}
+			written, err := extractZipFile(file, dest, entryLimit)
+			if err != nil {
+				var clientErr clientError
+				if errors.As(err, &clientErr) {
+					return extractionResult{}, clientErr
+				}
 				return extractionResult{}, fmt.Errorf("failed to extract %s", base)
 			}
+			totalExtracted += written
 			seen[base] = true
 			result.storedFiles = append(result.storedFiles, storedName)
 			if base == "newpipe.db" {
@@ -300,21 +330,36 @@ func extractNewPipeZip(sourcePath, importDir string) (extractionResult, error) {
 	return result, nil
 }
 
-func extractZipFile(file *zip.File, dest string) error {
+func extractZipFile(file *zip.File, dest string, maxBytes int64) (int64, error) {
+	if maxBytes <= 0 {
+		return 0, clientError{msg: "zip export exceeds supported extracted size limit"}
+	}
+
 	reader, err := file.Open()
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer reader.Close()
 
 	out, err := os.Create(dest)
 	if err != nil {
-		return err
+		return 0, err
 	}
-	defer out.Close()
+	defer func() {
+		_ = out.Close()
+	}()
 
-	_, err = io.Copy(out, reader)
-	return err
+	limited := io.LimitReader(reader, maxBytes+1)
+	written, err := io.Copy(out, limited)
+	if err != nil {
+		_ = os.Remove(dest)
+		return 0, err
+	}
+	if written > maxBytes {
+		_ = os.Remove(dest)
+		return 0, clientError{msg: "zip export exceeds supported extracted size limit"}
+	}
+	return written, nil
 }
 
 func parseNewPipeDB(dbPath string) ([]model.Subscription, map[string]int, error) {
