@@ -203,12 +203,17 @@ func importNewPipe(ctx context.Context, store store.Store, dataDir, fileName str
 			return newPipeImportResult{}, fmt.Errorf("failed to load current subscriptions")
 		}
 
-		diff := computeSubscriptionDiff(existing, importedSubs)
+		nextSubs, skippedExisting := mergeImportedSubscriptions(existing, importedSubs)
+		if skippedExisting > 0 {
+			warnings = append(warnings, fmt.Sprintf("skipped %d channels already in current list", skippedExisting))
+		}
+
+		diff := computeSubscriptionDiff(existing, nextSubs)
 		result.Diff = &diff
 		result.SubscriptionCount = len(importedSubs)
 		result.TableCounts = tableCounts
 
-		if err := store.SaveSubscriptions(ctx, importedSubs); err != nil {
+		if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
 			return newPipeImportResult{}, fmt.Errorf("failed to store subscriptions")
 		}
 		if err := writeJSONFile(filepath.Join(importDir, "subscriptions.json"), importedSubs); err != nil {
@@ -570,6 +575,36 @@ func dedupeSubscriptions(subs []model.Subscription) ([]model.Subscription, []str
 		return deduped, []string{fmt.Sprintf("ignored %d duplicate subscriptions", duplicates)}
 	}
 	return deduped, nil
+}
+
+func mergeImportedSubscriptions(existing, imported []model.Subscription) ([]model.Subscription, int) {
+	merged := make([]model.Subscription, 0, len(existing)+len(imported))
+	merged = append(merged, existing...)
+
+	seen := make(map[string]bool, len(existing)+len(imported))
+	for _, sub := range existing {
+		key := subscriptionKey(sub)
+		if key == "" {
+			continue
+		}
+		seen[key] = true
+	}
+
+	skippedExisting := 0
+	for _, sub := range imported {
+		key := subscriptionKey(sub)
+		if key == "" {
+			continue
+		}
+		if seen[key] {
+			skippedExisting++
+			continue
+		}
+		seen[key] = true
+		merged = append(merged, sub)
+	}
+
+	return merged, skippedExisting
 }
 
 func computeSubscriptionDiff(existing, imported []model.Subscription) subscriptionDiff {

@@ -139,8 +139,13 @@ func importOPML(ctx context.Context, store store.Store, dataDir, fileName string
 		return opmlImportResult{}, fmt.Errorf("failed to load current subscriptions")
 	}
 
-	diff := computeSubscriptionDiff(existing, importedSubs)
-	if err := store.SaveSubscriptions(ctx, importedSubs); err != nil {
+	nextSubs, skippedExisting := mergeImportedSubscriptions(existing, importedSubs)
+	if skippedExisting > 0 {
+		warnings = append(warnings, fmt.Sprintf("skipped %d channels already in current list", skippedExisting))
+	}
+
+	diff := computeSubscriptionDiff(existing, nextSubs)
+	if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
 		return opmlImportResult{}, fmt.Errorf("failed to store subscriptions")
 	}
 
