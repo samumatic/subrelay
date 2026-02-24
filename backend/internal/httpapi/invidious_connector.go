@@ -54,9 +54,13 @@ type invidiousPushResponse struct {
 	SkippedUnsupported int       `json:"skippedUnsupported"`
 }
 
-var invidiousHTTPClient = &http.Client{
-	Timeout: invidiousRequestTimeout,
-}
+var invidiousHTTPClient = func() *http.Client {
+	client := newSafeOutboundHTTPClient(invidiousRequestTimeout)
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return client
+}()
 
 func (s *Server) handleInvidiousStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -276,6 +280,9 @@ func (s *Server) resolveInvidiousConnection(requestInstance, requestToken string
 	}
 	if !isValidURL(instance) {
 		return "", "", clientError{msg: "invidious instance must be a valid URL"}
+	}
+	if err := validateSafeOutboundURL(instance, "invidious instance"); err != nil {
+		return "", "", err
 	}
 
 	return strings.TrimRight(instance, "/"), token, nil

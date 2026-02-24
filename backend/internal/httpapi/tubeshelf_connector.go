@@ -58,9 +58,13 @@ type tubeShelfFetchResult struct {
 	Warnings      []string
 }
 
-var tubeShelfHTTPClient = &http.Client{
-	Timeout: tubeShelfRequestTimeout,
-}
+var tubeShelfHTTPClient = func() *http.Client {
+	client := newSafeOutboundHTTPClient(tubeShelfRequestTimeout)
+	client.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return client
+}()
 
 func (s *Server) handleTubeShelfStatus(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
@@ -248,6 +252,9 @@ func resolveTubeShelfEndpoint(requestEndpoint, settingsEndpoint string) (string,
 	}
 	if !isValidURL(endpoint) {
 		return "", clientError{msg: "tubeshelf endpoint must be a valid URL"}
+	}
+	if err := validateSafeOutboundURL(endpoint, "tubeshelf endpoint"); err != nil {
+		return "", err
 	}
 	return strings.TrimRight(endpoint, "/"), nil
 }

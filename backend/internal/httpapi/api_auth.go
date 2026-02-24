@@ -18,6 +18,12 @@ type apiAuthenticator struct {
 	internalSecret string
 }
 
+type apiKeyIdentity struct {
+	KeyID   string
+	UserID  string
+	IsAdmin bool
+}
+
 func newAPIAuthenticator(dbPath, internalSecret string) (*apiAuthenticator, error) {
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
@@ -93,13 +99,17 @@ func (s *Server) withAPIAuth(next http.Handler) http.Handler {
 			return
 		}
 
-		ok, err := s.auth.validateUserAPIKey(r.Context(), apiKey, r.UserAgent())
+		identity, err := s.auth.validateUserAPIKey(r.Context(), apiKey, r.UserAgent())
 		if err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to validate api key"})
 			return
 		}
-		if !ok {
+		if identity == nil {
 			writeJSON(w, http.StatusUnauthorized, map[string]string{"error": "invalid api key"})
+			return
+		}
+		if backendRouteRequiresAdmin(path, r.Method) && !identity.IsAdmin {
+			writeJSON(w, http.StatusForbidden, map[string]string{"error": "admin api key required"})
 			return
 		}
 
@@ -131,29 +141,38 @@ func extractAPIKeyFromRequest(r *http.Request) string {
 	return strings.TrimSpace(parts[1])
 }
 
-func (a *apiAuthenticator) validateUserAPIKey(ctx context.Context, rawKey, userAgent string) (bool, error) {
+func (a *apiAuthenticator) validateUserAPIKey(ctx context.Context, rawKey, userAgent string) (*apiKeyIdentity, error) {
 	if a == nil || strings.TrimSpace(rawKey) == "" {
-		return false, nil
+		return nil, nil
 	}
 
 	hashBytes := sha256.Sum256([]byte(rawKey))
 	hashHex := hex.EncodeToString(hashBytes[:])
 
 	var keyID string
+	var userID string
 	var revokedAt sql.NullString
 	err := a.db.QueryRowContext(
 		ctx,
-		`SELECT id, revokedAt FROM subrelay_api_keys WHERE keyHash = ? LIMIT 1`,
+		`SELECT id, userId, revokedAt FROM subrelay_api_keys WHERE keyHash = ? LIMIT 1`,
 		hashHex,
-	).Scan(&keyID, &revokedAt)
+	).Scan(&keyID, &userID, &revokedAt)
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return false, nil
+			return nil, nil
 		}
-		return false, err
+		return nil, err
 	}
 	if revokedAt.Valid && strings.TrimSpace(revokedAt.String) != "" {
-		return false, nil
+		return nil, nil
+	}
+
+	isAdmin, disabled, err := a.lookupUserRole(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	if disabled {
+		return nil, nil
 	}
 
 	_, _ = a.db.ExecContext(
@@ -164,7 +183,70 @@ func (a *apiAuthenticator) validateUserAPIKey(ctx context.Context, rawKey, userA
 	)
 
 	_ = userAgent // reserved for future audit columns
-	return true, nil
+	return &apiKeyIdentity{
+		KeyID:   keyID,
+		UserID:  userID,
+		IsAdmin: isAdmin,
+	}, nil
+}
+
+func (a *apiAuthenticator) lookupUserRole(ctx context.Context, userID string) (isAdmin bool, disabled bool, err error) {
+	if a == nil || strings.TrimSpace(userID) == "" {
+		return false, false, nil
+	}
+
+	var role sql.NullString
+	var disabledValue sql.NullInt64
+	err = a.db.QueryRowContext(
+		ctx,
+		`SELECT role, disabled FROM subrelay_user_meta WHERE userId = ? LIMIT 1`,
+		userID,
+	).Scan(&role, &disabledValue)
+	if err != nil {
+		if err == sql.ErrNoRows {
+			return false, false, nil
+		}
+		lower := strings.ToLower(err.Error())
+		if strings.Contains(lower, "no such table") && strings.Contains(lower, "subrelay_user_meta") {
+			// User meta is owned by the frontend auth bootstrap. Fail closed for
+			// privilege checks by treating keys as non-admin if the table is absent.
+			return false, false, nil
+		}
+		return false, false, err
+	}
+
+	return strings.EqualFold(strings.TrimSpace(role.String), "admin"),
+		disabledValue.Valid && disabledValue.Int64 != 0,
+		nil
+}
+
+func backendRouteRequiresAdmin(path, method string) bool {
+	cleanPath := strings.TrimSpace(path)
+	isReadMethod := method == http.MethodGet || method == http.MethodHead
+
+	if strings.HasPrefix(cleanPath, "/api/admin/") {
+		return true
+	}
+	if cleanPath == "/api/subscriptions" || strings.HasPrefix(cleanPath, "/api/subscriptions/") {
+		return true
+	}
+	if cleanPath == "/api/imports/auto" || cleanPath == "/api/imports/newpipe" || cleanPath == "/api/imports/opml" {
+		return true
+	}
+	if cleanPath == "/api/imports/history" || strings.HasPrefix(cleanPath, "/api/imports/history/") {
+		return !isReadMethod
+	}
+	if strings.HasPrefix(cleanPath, "/api/connectors/invidious/") || strings.HasPrefix(cleanPath, "/api/connectors/tubeshelf/") {
+		if strings.HasSuffix(cleanPath, "/status") && isReadMethod {
+			return false
+		}
+		return true
+	}
+	if cleanPath == "/api/sync/subscriptions" {
+		return !isReadMethod
+	}
+
+	return false
 }
 
 func subtleConstantEqual(a, b string) bool {

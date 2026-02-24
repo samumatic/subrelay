@@ -99,8 +99,18 @@ func validateSettings(settings model.AppSettings) error {
 	if settings.InvidiousInstance != "" && !isValidURL(settings.InvidiousInstance) {
 		return fmt.Errorf("invidiousInstance must be a valid URL")
 	}
+	if settings.InvidiousInstance != "" {
+		if err := validateSafeOutboundURL(settings.InvidiousInstance, "invidiousInstance"); err != nil {
+			return err
+		}
+	}
 	if settings.TubeShelfEndpoint != "" && !isValidURL(settings.TubeShelfEndpoint) {
 		return fmt.Errorf("tubeShelfEndpoint must be a valid URL")
+	}
+	if settings.TubeShelfEndpoint != "" {
+		if err := validateSafeOutboundURL(settings.TubeShelfEndpoint, "tubeShelfEndpoint"); err != nil {
+			return err
+		}
 	}
 	if settings.OidcEnabled {
 		if strings.TrimSpace(settings.OidcDiscoveryUrl) == "" {
