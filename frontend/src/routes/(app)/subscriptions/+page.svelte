@@ -1,43 +1,127 @@
 <script>
+  import { browser } from '$app/environment';
   import { env as publicEnv } from '$env/dynamic/public';
   import { onMount } from 'svelte';
 
   const apiBase = publicEnv.PUBLIC_API_BASE_URL || '/relay';
 
-  let subscriptions = [];
-  let loading = true;
-  let message = '';
-  let error = '';
-  let search = '';
-  let historyError = '';
-  let versions = [];
-  let historyLoading = true;
-  let selectedVersion = null;
-  let versionLoading = false;
-  let restoring = false;
+  const COMMON_SOURCES = ['manual', 'youtube', 'opml', 'newpipe', 'invidious', 'tubeshelf', 'import'];
+  const PAGE_SIZES = [10, 25, 50, 100];
+  const VIEW_PREFS_STORAGE_KEY = 'subrelay:channels-view-prefs';
 
-  let newChannel = '';
-  let newTitle = '';
+  let subscriptions = [];
+  let versions = [];
+  let selectedVersion = null;
+
+  let loading = true;
+  let historyLoading = true;
+  let versionLoading = false;
+  let restoringVersionId = null;
+
+  let error = '';
+  let historyError = '';
+  let message = '';
+
+  let search = '';
+  let sourceFilter = 'all';
+  let selectedOnly = false;
+  let sortBy = 'updatedAt';
+  let sortDir = 'desc';
+  let page = 1;
+  let pageSize = 25;
+  let density = 'comfortable';
+
+  let addChannel = '';
+  let addTitle = '';
+  let addSource = 'manual';
   let adding = false;
 
   let editId = null;
   let editTitle = '';
   let editChannel = '';
-  let saving = false;
+  let editSource = 'manual';
+  let savingId = null;
+  let deletingId = null;
+
+  let selectedIds = new Set();
+  let bulkSource = 'manual';
+  let bulkBusy = false;
+
   let brokenAvatars = {};
+  let diffTab = 'added';
+  let addPanelOpen = false;
+  let filtersPanelOpen = false;
+  let toolsPanelOpen = false;
+  let historyPanelOpen = false;
+  let bulkPanelOpen = false;
+  let searchInputEl;
+  let topActionsMenuEl;
+  let sourceChipMenuEl;
+  let viewPrefsLoaded = false;
+
+  const normalizeChannelInput = (value) => {
+    const trimmed = (value || '').trim();
+    if (!trimmed) return '';
+    if (!trimmed.toLowerCase().includes('http')) return trimmed;
+
+    try {
+      const parsed = new URL(trimmed);
+      const parts = parsed.pathname.split('/').filter(Boolean);
+      if (parts[0] === 'channel' && parts[1]) return parts[1];
+      if (parts[0]?.startsWith('@')) return parts[0];
+      if (parts[0] === 'user' && parts[1]) return parts[1];
+      if (parts[0] === 'c' && parts[1]) return parts[1];
+      return trimmed;
+    } catch {
+      return trimmed;
+    }
+  };
+
+  const normalizeSource = (value) => (value || '').trim() || 'manual';
+
+  const setSuccess = (text) => {
+    message = text;
+    error = '';
+  };
+
+  const setError = (text) => {
+    error = text;
+    if (text) {
+      message = '';
+    }
+  };
+
+  const sanitizeSelection = (rows = subscriptions) => {
+    const valid = new Set(rows.map((item) => item.id));
+    let changed = false;
+    const next = new Set();
+    for (const id of selectedIds) {
+      if (valid.has(id)) {
+        next.add(id);
+      } else {
+        changed = true;
+      }
+    }
+    if (changed) {
+      selectedIds = next;
+    }
+  };
 
   const loadSubscriptions = async () => {
     loading = true;
-    error = '';
+    setError('');
     try {
       const res = await fetch(`${apiBase}/api/subscriptions`);
       if (!res.ok) {
-        throw new Error(`Load failed with ${res.status}`);
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload?.error || `Load failed with ${res.status}`);
       }
       const payload = await res.json();
       subscriptions = payload?.subscriptions ?? [];
+      sanitizeSelection(subscriptions);
+      if (page > totalPages) page = totalPages;
     } catch (err) {
-      error = err?.message || 'Failed to load subscriptions.';
+      setError(err?.message || 'Failed to load subscriptions.');
     } finally {
       loading = false;
     }
@@ -49,7 +133,8 @@
     try {
       const res = await fetch(`${apiBase}/api/subscriptions/history`);
       if (!res.ok) {
-        throw new Error(`History failed with ${res.status}`);
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload?.error || `History failed with ${res.status}`);
       }
       const payload = await res.json();
       versions = payload?.versions ?? [];
@@ -60,34 +145,19 @@
     }
   };
 
-  const normalizeChannelInput = (value) => {
-    const trimmed = value.trim();
-    if (!trimmed) return '';
-    if (!trimmed.includes('http')) return trimmed;
-
-    try {
-      const parsed = new URL(trimmed);
-      const parts = parsed.pathname.split('/').filter(Boolean);
-      if (parts[0] === 'channel' && parts[1]) return parts[1];
-      if (parts[0] === '@' && parts[1]) return `@${parts[1]}`;
-      if (parts[0]?.startsWith('@')) return parts[0];
-      if (parts[0] === 'user' && parts[1]) return parts[1];
-      if (parts[0] === 'c' && parts[1]) return parts[1];
-      return trimmed;
-    } catch {
-      return trimmed;
-    }
+  const refreshAll = async () => {
+    await Promise.all([loadSubscriptions(), loadHistory()]);
   };
 
   const addSubscription = async () => {
-    const channelId = normalizeChannelInput(newChannel);
+    const channelId = normalizeChannelInput(addChannel);
     if (!channelId) {
-      error = 'Channel ID or URL is required.';
+      setError('Channel ID or URL is required.');
       return;
     }
 
     adding = true;
-    error = '';
+    setError('');
     message = '';
     try {
       const res = await fetch(`${apiBase}/api/subscriptions`, {
@@ -95,20 +165,22 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           channelId,
-          title: newTitle.trim() || channelId,
-          source: 'manual'
+          title: (addTitle || '').trim() || channelId,
+          source: normalizeSource(addSource)
         })
       });
-      const payload = await res.json();
+      const payload = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(payload?.error || 'Failed to add subscription.');
       }
+      addChannel = '';
+      addTitle = '';
+      addSource = 'manual';
+      addPanelOpen = false;
       await Promise.all([loadSubscriptions(), loadHistory()]);
-      newChannel = '';
-      newTitle = '';
-      message = 'Subscription added.';
+      setSuccess(`Added ${payload?.subscription?.title || channelId}.`);
     } catch (err) {
-      error = err?.message || 'Failed to add subscription.';
+      setError(err?.message || 'Failed to add subscription.');
     } finally {
       adding = false;
     }
@@ -116,66 +188,185 @@
 
   const startEdit = (item) => {
     editId = item.id;
-    editTitle = item.title;
-    editChannel = item.channelId;
+    editTitle = item.title || '';
+    editChannel = item.channelId || '';
+    editSource = normalizeSource(item.source);
   };
 
   const cancelEdit = () => {
     editId = null;
     editTitle = '';
     editChannel = '';
+    editSource = 'manual';
   };
 
   const saveEdit = async () => {
     if (!editId) return;
     const channelId = normalizeChannelInput(editChannel);
     if (!channelId) {
-      error = 'Channel ID or URL is required.';
+      setError('Channel ID or URL is required.');
       return;
     }
 
-    saving = true;
-    error = '';
+    savingId = editId;
+    setError('');
     message = '';
     try {
       const res = await fetch(`${apiBase}/api/subscriptions/${editId}`, {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          title: (editTitle || '').trim() || channelId,
           channelId,
-          title: editTitle.trim()
+          source: normalizeSource(editSource)
         })
       });
-      const payload = await res.json();
+      const payload = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(payload?.error || 'Failed to update subscription.');
       }
-      await Promise.all([loadSubscriptions(), loadHistory()]);
+      const name = subscriptions.find((sub) => sub.id === editId)?.title || channelId;
       cancelEdit();
-      message = 'Subscription updated.';
+      await Promise.all([loadSubscriptions(), loadHistory()]);
+      setSuccess(`Updated ${name}.`);
     } catch (err) {
-      error = err?.message || 'Failed to update subscription.';
+      setError(err?.message || 'Failed to update subscription.');
     } finally {
-      saving = false;
+      savingId = null;
     }
   };
 
   const removeSubscription = async (item) => {
-    if (!confirm(`Remove ${item.title}?`)) return;
-    error = '';
+    if (!item?.id) return;
+    if (!confirm(`Remove ${displayName(item)} from the canonical list?`)) return;
+
+    deletingId = item.id;
+    setError('');
     message = '';
     try {
-      const res = await fetch(`${apiBase}/api/subscriptions/${item.id}`, {
-        method: 'DELETE'
-      });
-      const payload = await res.json();
+      const res = await fetch(`${apiBase}/api/subscriptions/${item.id}`, { method: 'DELETE' });
+      const payload = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(payload?.error || 'Failed to remove subscription.');
       }
+      if (editId === item.id) {
+        cancelEdit();
+      }
+      toggleRowSelection(item.id, false);
       await Promise.all([loadSubscriptions(), loadHistory()]);
-      message = 'Subscription removed.';
+      setSuccess(`Removed ${displayName(item)}.`);
     } catch (err) {
-      error = err?.message || 'Failed to remove subscription.';
+      setError(err?.message || 'Failed to remove subscription.');
+    } finally {
+      deletingId = null;
+    }
+  };
+
+  const toggleRowSelection = (id, checked) => {
+    const next = new Set(selectedIds);
+    if (checked) {
+      next.add(id);
+    } else {
+      next.delete(id);
+    }
+    selectedIds = next;
+  };
+
+  const clearSelection = () => {
+    selectedIds = new Set();
+  };
+
+  const togglePageSelection = () => {
+    const shouldSelect = !allPageSelected;
+    const next = new Set(selectedIds);
+    for (const sub of pagedSubscriptions) {
+      if (shouldSelect) next.add(sub.id);
+      else next.delete(sub.id);
+    }
+    selectedIds = next;
+  };
+
+  const toggleFilteredSelection = () => {
+    const shouldSelect = !allFilteredSelected;
+    const next = new Set(selectedIds);
+    for (const sub of sortedSubscriptions) {
+      if (shouldSelect) next.add(sub.id);
+      else next.delete(sub.id);
+    }
+    selectedIds = next;
+  };
+
+  const bulkApplySource = async () => {
+    if (!selectedRows.length) return;
+    const source = normalizeSource(bulkSource);
+    if (!confirm(`Set source to \"${source}\" for ${selectedRows.length} selected channels?`)) return;
+
+    bulkBusy = true;
+    setError('');
+    message = '';
+    let successCount = 0;
+    let failed = 0;
+
+    try {
+      // Sequential updates avoid lost writes because each PATCH persists the full list.
+      for (const row of selectedRows) {
+        const res = await fetch(`${apiBase}/api/subscriptions/${row.id}`, {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ source })
+        });
+        if (res.ok) {
+          successCount += 1;
+        } else {
+          failed += 1;
+        }
+      }
+      await Promise.all([loadSubscriptions(), loadHistory()]);
+      if (failed) {
+        setError(`Updated ${successCount} rows, ${failed} failed.`);
+      } else {
+        setSuccess(`Updated source for ${successCount} subscriptions.`);
+      }
+    } catch (err) {
+      setError(err?.message || 'Failed to apply bulk source update.');
+    } finally {
+      bulkBusy = false;
+    }
+  };
+
+  const bulkDelete = async () => {
+    if (!selectedRows.length) return;
+    if (!confirm(`Delete ${selectedRows.length} selected subscriptions? This cannot be undone except via snapshot restore.`)) {
+      return;
+    }
+
+    bulkBusy = true;
+    setError('');
+    message = '';
+    let successCount = 0;
+    let failed = 0;
+
+    try {
+      // Sequential deletes avoid races in the server save path.
+      for (const row of selectedRows) {
+        const res = await fetch(`${apiBase}/api/subscriptions/${row.id}`, { method: 'DELETE' });
+        if (res.ok) {
+          successCount += 1;
+        } else {
+          failed += 1;
+        }
+      }
+      clearSelection();
+      await Promise.all([loadSubscriptions(), loadHistory()]);
+      if (failed) {
+        setError(`Deleted ${successCount} rows, ${failed} failed.`);
+      } else {
+        setSuccess(`Deleted ${successCount} subscriptions.`);
+      }
+    } catch (err) {
+      setError(err?.message || 'Failed to delete selected subscriptions.');
+    } finally {
+      bulkBusy = false;
     }
   };
 
@@ -190,6 +381,8 @@
       }
       const payload = await res.json();
       selectedVersion = payload;
+      diffTab = firstAvailableDiffTab(payload?.diff);
+      historyPanelOpen = true;
     } catch (err) {
       historyError = err?.message || 'Failed to load version details.';
     } finally {
@@ -199,38 +392,39 @@
 
   const restoreVersion = async (version) => {
     if (!version?.id) return;
-    const confirmed = confirm(
-      `Restore subscriptions from ${new Date(version.createdAt).toLocaleString()} (${version.subscriptionCount} items)?`
-    );
-    if (!confirmed) return;
+    const when = formatDateTime(version.createdAt);
+    const count = version.subscriptionCount ?? 0;
+    if (!confirm(`Restore snapshot #${version.id} from ${when} (${count} subscriptions)?`)) return;
 
-    restoring = true;
+    restoringVersionId = version.id;
     historyError = '';
+    setError('');
     message = '';
-    error = '';
     try {
       const res = await fetch(`${apiBase}/api/subscriptions/restore`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ versionId: version.id })
       });
-      const payload = await res.json();
+      const payload = await res.json().catch(() => ({}));
       if (!res.ok) {
         throw new Error(payload?.error || 'Failed to restore subscriptions.');
       }
-      message = `Restored ${payload.subscriptionCount} subscriptions from version #${payload.restoredVersionId}.`;
       await Promise.all([loadSubscriptions(), loadHistory()]);
       await viewVersion(version.id);
+      setSuccess(
+        `Restored ${payload?.subscriptionCount ?? count} subscriptions from snapshot #${payload?.restoredVersionId ?? version.id}.`
+      );
     } catch (err) {
       historyError = err?.message || 'Failed to restore subscriptions.';
     } finally {
-      restoring = false;
+      restoringVersionId = null;
     }
   };
 
-  const openThreeWeeksAgo = async () => {
+  const openNearestHistory = async (days) => {
     if (!versions.length) return;
-    const target = Date.now() - 21 * 24 * 60 * 60 * 1000;
+    const target = Date.now() - days * 24 * 60 * 60 * 1000;
     let best = versions[0];
     let bestDistance = Math.abs(new Date(best.createdAt).getTime() - target);
     for (const version of versions) {
@@ -243,332 +437,2669 @@
     await viewVersion(best.id);
   };
 
-  const avatarUrl = (channelId) => `https://unavatar.io/youtube/${encodeURIComponent(channelId)}?fallback=false`;
+  const firstAvailableDiffTab = (diff) => {
+    if (diff?.added?.length) return 'added';
+    if (diff?.updated?.length) return 'updated';
+    if (diff?.removed?.length) return 'removed';
+    return 'unchanged';
+  };
+
+  const exportRows = (rows, format = 'json') => {
+    const items = rows.map((row) => ({
+      id: row.id,
+      title: row.title,
+      channelId: row.channelId,
+      source: row.source,
+      updatedAt: row.updatedAt
+    }));
+
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    if (format === 'csv') {
+      const header = ['id', 'title', 'channelId', 'source', 'updatedAt'];
+      const lines = [header.join(',')];
+      for (const item of items) {
+        lines.push(
+          [item.id, item.title, item.channelId, item.source, item.updatedAt]
+            .map((value) => csvCell(value))
+            .join(',')
+        );
+      }
+      downloadText(`subscriptions-${stamp}.csv`, lines.join('\n'), 'text/csv;charset=utf-8');
+      return;
+    }
+
+    downloadText(
+      `subscriptions-${stamp}.json`,
+      JSON.stringify({ exportedAt: new Date().toISOString(), subscriptions: items }, null, 2),
+      'application/json;charset=utf-8'
+    );
+  };
+
+  const csvCell = (value) => {
+    const text = String(value ?? '');
+    if (!/[",\n]/.test(text)) return text;
+    return `"${text.replaceAll('"', '""')}"`;
+  };
+
+  const downloadText = (filename, text, mime) => {
+    const blob = new Blob([text], { type: mime });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+  };
+
+  const copyText = async (value, label = 'Value') => {
+    try {
+      await navigator.clipboard.writeText(value);
+      setSuccess(`${label} copied.`);
+    } catch {
+      setError(`Failed to copy ${label.toLowerCase()}.`);
+    }
+  };
+
+  const avatarUrl = (channelId) =>
+    `https://unavatar.io/youtube/${encodeURIComponent(channelId || '')}?fallback=false`;
 
   const markBrokenAvatar = (id) => {
     brokenAvatars = { ...brokenAvatars, [id]: true };
   };
 
-  const displayName = (sub) => sub.title?.trim() || sub.channelId;
+  const displayName = (sub) => (sub?.title || '').trim() || sub?.channelId || 'Untitled';
 
-  const initials = (value) => (value || '?').trim().slice(0, 1).toUpperCase();
+  const initials = (value) => (value || '?').trim().slice(0, 2).toUpperCase() || '?';
 
-  const formatUpdatedAt = (value) => {
-    if (!value) return 'Unknown update time';
+  const formatDateTime = (value) => {
+    if (!value) return 'Unknown';
     const date = new Date(value);
-    if (Number.isNaN(date.getTime())) return 'Unknown update time';
-    return `Updated ${date.toLocaleDateString()} ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+    if (Number.isNaN(date.getTime())) return 'Unknown';
+    return date.toLocaleString();
   };
 
-  const renderUpdateLabel = (entry) => {
-    const beforeTitle = entry?.before?.title?.trim() || entry?.before?.channelId || 'Unknown';
-    const afterTitle = entry?.after?.title?.trim() || entry?.after?.channelId || 'Unknown';
-    if (beforeTitle === afterTitle) {
-      return `${beforeTitle} (metadata changed)`;
+  const formatShortDate = (value) => {
+    if (!value) return 'Unknown';
+    const date = new Date(value);
+    if (Number.isNaN(date.getTime())) return 'Unknown';
+    return `${date.toLocaleDateString()} ${date.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}`;
+  };
+
+  const sourceTone = (source) => {
+    const value = (source || '').toLowerCase();
+    if (['manual'].includes(value)) return 'source-pill source-pill--manual';
+    if (['youtube', 'opml', 'newpipe', 'import'].includes(value)) return 'source-pill source-pill--import';
+    if (['invidious', 'tubeshelf'].includes(value)) return 'source-pill source-pill--connector';
+    return 'source-pill';
+  };
+
+  const channelUrl = (channelId) => {
+    const id = (channelId || '').trim();
+    if (!id) return 'https://www.youtube.com';
+    if (id.startsWith('@')) return `https://www.youtube.com/${id}`;
+    return `https://www.youtube.com/channel/${id}`;
+  };
+
+  const sortComparator = (a, b) => {
+    const direction = sortDir === 'asc' ? 1 : -1;
+    const aName = displayName(a).toLowerCase();
+    const bName = displayName(b).toLowerCase();
+    const aSource = (a.source || '').toLowerCase();
+    const bSource = (b.source || '').toLowerCase();
+    const aChannel = (a.channelId || '').toLowerCase();
+    const bChannel = (b.channelId || '').toLowerCase();
+    const aUpdated = new Date(a.updatedAt || 0).getTime() || 0;
+    const bUpdated = new Date(b.updatedAt || 0).getTime() || 0;
+
+    let result = 0;
+    switch (sortBy) {
+      case 'title':
+        result = aName.localeCompare(bName);
+        break;
+      case 'channelId':
+        result = aChannel.localeCompare(bChannel);
+        break;
+      case 'source':
+        result = aSource.localeCompare(bSource) || aName.localeCompare(bName);
+        break;
+      case 'updatedAt':
+      default:
+        result = aUpdated - bUpdated;
+        if (result === 0) result = aName.localeCompare(bName);
+        break;
     }
+    return result * direction;
+  };
+
+  const showSampleNames = (items = [], mapper = (it) => displayName(it)) =>
+    items
+      .slice(0, 8)
+      .map((item) => mapper(item))
+      .filter(Boolean)
+      .join(' | ') || 'None';
+
+  const renderUpdateLabel = (entry) => {
+    const beforeTitle = displayName(entry?.before);
+    const afterTitle = displayName(entry?.after);
+    if (beforeTitle === afterTitle) return `${beforeTitle} (metadata changed)`;
     return `${beforeTitle} -> ${afterTitle}`;
   };
 
-  $: filtered = subscriptions.filter((sub) => {
-    const query = search.trim().toLowerCase();
-    if (!query) return true;
-    return (
-      sub.title?.toLowerCase().includes(query) ||
-      sub.channelId?.toLowerCase().includes(query) ||
-      sub.source?.toLowerCase().includes(query)
-    );
+  const sortLabel = (value) => {
+    if (value === 'updatedAt') return 'Updated';
+    if (value === 'channelId') return 'Channel ID';
+    if (value === 'source') return 'Source';
+    return 'Title';
+  };
+
+  const onSearchInput = () => {
+    page = 1;
+  };
+
+  const onFilterChange = () => {
+    page = 1;
+  };
+
+  const clearSearch = () => {
+    if (!search) return;
+    search = '';
+    page = 1;
+  };
+
+  const closeAllPanels = () => {
+    addPanelOpen = false;
+    filtersPanelOpen = false;
+    toolsPanelOpen = false;
+    historyPanelOpen = false;
+    if (topActionsMenuEl) topActionsMenuEl.open = false;
+  };
+
+  const closeAllDetailsMenus = () => {
+    if (!browser) return;
+    if (topActionsMenuEl) topActionsMenuEl.open = false;
+    if (sourceChipMenuEl) sourceChipMenuEl.open = false;
+    document.querySelectorAll('.row-menu[open]').forEach((el) => {
+      el.open = false;
+    });
+  };
+
+  const togglePanel = (panel) => {
+    const nextState =
+      panel === 'add'
+        ? !addPanelOpen
+        : panel === 'filters'
+          ? !filtersPanelOpen
+          : panel === 'tools'
+            ? !toolsPanelOpen
+            : !historyPanelOpen;
+    closeAllPanels();
+    if (nextState) {
+      if (panel === 'add') addPanelOpen = true;
+      if (panel === 'filters') filtersPanelOpen = true;
+      if (panel === 'tools') toolsPanelOpen = true;
+      if (panel === 'history') historyPanelOpen = true;
+    }
+    closeAllDetailsMenus();
+  };
+
+  const setSourceFilterValue = (value) => {
+    sourceFilter = value;
+    page = 1;
+    if (sourceChipMenuEl) sourceChipMenuEl.open = false;
+  };
+
+  const toggleSelectedOnly = () => {
+    selectedOnly = !selectedOnly;
+    page = 1;
+  };
+
+  const goToPage = (nextPage) => {
+    page = Math.min(Math.max(nextPage, 1), totalPages);
+  };
+
+  const resetViewControls = () => {
+    search = '';
+    sourceFilter = 'all';
+    selectedOnly = false;
+    sortBy = 'updatedAt';
+    sortDir = 'desc';
+    pageSize = 25;
+    density = 'comfortable';
+    page = 1;
+    if (sourceChipMenuEl) sourceChipMenuEl.open = false;
+  };
+
+  const focusSearch = () => {
+    if (searchInputEl) {
+      searchInputEl.focus();
+      searchInputEl.select?.();
+    }
+  };
+
+  const handleGlobalKeydown = (event) => {
+    const target = event.target;
+    const isFormField =
+      target instanceof HTMLElement &&
+      (target.closest('input, textarea, select, [contenteditable=\"true\"]') !== null || target.isContentEditable);
+
+    if (event.key === 'Escape') {
+      closeAllPanels();
+      closeAllDetailsMenus();
+      return;
+    }
+
+    if (event.key === '/' && !event.metaKey && !event.ctrlKey && !event.altKey && !isFormField) {
+      event.preventDefault();
+      focusSearch();
+    }
+  };
+
+  const handleGlobalClick = (event) => {
+    if (!browser) return;
+    const target = event.target;
+    if (!(target instanceof HTMLElement)) return;
+
+    if (!target.closest('.top-actions-menu') && topActionsMenuEl) {
+      topActionsMenuEl.open = false;
+    }
+    if (!target.closest('.filter-chip-menu') && sourceChipMenuEl) {
+      sourceChipMenuEl.open = false;
+    }
+    if (!target.closest('.row-menu')) {
+      document.querySelectorAll('.row-menu[open]').forEach((el) => {
+        el.open = false;
+      });
+    }
+  };
+
+  const runTopMenuAction = async (fn) => {
+    closeAllPanels();
+    closeAllDetailsMenus();
+    await fn();
+  };
+
+  $: sourceOptions = Array.from(
+    new Set([...COMMON_SOURCES, ...subscriptions.map((sub) => normalizeSource(sub.source))])
+  )
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b));
+
+  $: query = search.trim().toLowerCase();
+
+  $: filteredSubscriptions = subscriptions.filter((sub) => {
+    const matchesSearch =
+      !query ||
+      displayName(sub).toLowerCase().includes(query) ||
+      (sub.channelId || '').toLowerCase().includes(query) ||
+      (sub.source || '').toLowerCase().includes(query);
+    const matchesSource = sourceFilter === 'all' || normalizeSource(sub.source) === sourceFilter;
+    const matchesSelection = !selectedOnly || selectedIds.has(sub.id);
+    return matchesSearch && matchesSource && matchesSelection;
   });
+
+  $: sortedSubscriptions = [...filteredSubscriptions].sort(sortComparator);
+  $: totalPages = Math.max(1, Math.ceil(sortedSubscriptions.length / pageSize));
+  $: page = Math.min(page, totalPages);
+  $: page = Math.max(1, page);
+  $: pageStart = (page - 1) * pageSize;
+  $: pagedSubscriptions = sortedSubscriptions.slice(pageStart, pageStart + pageSize);
+
+  $: selectedRows = subscriptions.filter((sub) => selectedIds.has(sub.id));
+  $: selectedCount = selectedRows.length;
+  $: selectedFilteredCount = sortedSubscriptions.filter((sub) => selectedIds.has(sub.id)).length;
+
+  $: allPageSelected = pagedSubscriptions.length > 0 && pagedSubscriptions.every((sub) => selectedIds.has(sub.id));
+  $: allFilteredSelected = sortedSubscriptions.length > 0 && sortedSubscriptions.every((sub) => selectedIds.has(sub.id));
+
+  $: stats = {
+    total: subscriptions.length,
+    filtered: filteredSubscriptions.length,
+    selected: selectedCount,
+    sources: new Set(subscriptions.map((sub) => normalizeSource(sub.source))).size,
+    versions: versions.length
+  };
+
+  $: sourceCounts = (() => {
+    const counts = Object.fromEntries(sourceOptions.map((source) => [source, 0]));
+    for (const sub of subscriptions) {
+      const key = normalizeSource(sub.source);
+      counts[key] = (counts[key] ?? 0) + 1;
+    }
+    return counts;
+  })();
+
+  $: sourceChipCandidates = sourceOptions.map((source) => ({
+    source,
+    count: sourceCounts[source] ?? 0,
+    active: sourceFilter === source
+  }));
+
+  $: visibleSourceChipItems = sourceChipCandidates
+    .filter((item) => item.active || item.count > 0)
+    .sort((a, b) => Number(b.active) - Number(a.active) || b.count - a.count || a.source.localeCompare(b.source));
+
+  $: primarySourceChipItems = visibleSourceChipItems.slice(0, 5);
+  $: overflowSourceChipItems = sourceChipCandidates.filter(
+    (item) =>
+      !primarySourceChipItems.some((primary) => primary.source === item.source) && (item.active || item.count > 0)
+  );
+
+  $: hasActiveViewFilters =
+    !!query ||
+    sourceFilter !== 'all' ||
+    selectedOnly ||
+    sortBy !== 'updatedAt' ||
+    sortDir !== 'desc' ||
+    pageSize !== 25 ||
+    density !== 'comfortable';
+
+  $: hasFilterConstraint = !!query || sourceFilter !== 'all' || selectedOnly;
+
+  $: activeFilterCount =
+    Number(!!query) +
+    Number(sourceFilter !== 'all') +
+    Number(selectedOnly) +
+    Number(sortBy !== 'updatedAt' || sortDir !== 'desc') +
+    Number(pageSize !== 25) +
+    Number(density !== 'comfortable');
+
+  $: hasRowData = pagedSubscriptions.length > 0;
+
+  $: showPaginationControls = totalPages > 1 && filteredSubscriptions.length > 0;
+
+  $: hasAnySubscriptions = subscriptions.length > 0;
+
+  $: shouldShowSelectedChip = selectedCount > 0 || selectedOnly;
+  $: showListViewMeta = hasAnySubscriptions || hasActiveViewFilters;
+
+  $: hasVisibleSourceChips = primarySourceChipItems.length > 0 || overflowSourceChipItems.length > 0;
+
+  $: showFilterChipRow = hasAnySubscriptions || shouldShowSelectedChip || sourceFilter !== 'all' || hasActiveViewFilters;
+
+  $: visibleRangeLabel =
+    !hasAnySubscriptions
+      ? 'No channels yet'
+      : filteredSubscriptions.length === 0
+        ? '0 results'
+        : `${Math.min(pageStart + 1, filteredSubscriptions.length)}-${Math.min(pageStart + pageSize, filteredSubscriptions.length)} of ${filteredSubscriptions.length}`;
+
+  $: listHeaderStatusText =
+    loading
+      ? 'Loading your canonical subscriptions...'
+      : !hasAnySubscriptions
+        ? 'No channels yet'
+        : filteredSubscriptions.length === 0
+          ? hasActiveViewFilters
+            ? 'No channels match the current view'
+            : 'No channels available'
+          : `Showing ${Math.min(pageStart + 1, filteredSubscriptions.length)}-${Math.min(pageStart + pageSize, filteredSubscriptions.length)} of ${filteredSubscriptions.length}`
+            + (filteredSubscriptions.length !== subscriptions.length ? ` (from ${subscriptions.length} total)` : '');
+
+  $: headerStatItems = [
+    { key: 'total', label: 'total', value: stats.total, always: true },
+    { key: 'shown', label: 'shown', value: stats.filtered, always: hasFilterConstraint },
+    { key: 'selected', label: 'selected', value: stats.selected, always: stats.selected > 0 || selectedOnly },
+    { key: 'snapshots', label: 'snapshots', value: stats.versions, always: true }
+  ].filter((item) => item.always);
+
+  $: activeDiffItems = (() => {
+    const diff = selectedVersion?.diff;
+    if (!diff) return [];
+    if (diffTab === 'added') return diff.added ?? [];
+    if (diffTab === 'removed') return diff.removed ?? [];
+    if (diffTab === 'updated') return diff.updated ?? [];
+    return diff.unchangedSample ?? [];
+  })();
 
   onMount(async () => {
+    if (browser) {
+      try {
+        const raw = localStorage.getItem(VIEW_PREFS_STORAGE_KEY);
+        if (raw) {
+          const prefs = JSON.parse(raw);
+          if (['updatedAt', 'title', 'channelId', 'source'].includes(prefs?.sortBy)) sortBy = prefs.sortBy;
+          if (['asc', 'desc'].includes(prefs?.sortDir)) sortDir = prefs.sortDir;
+          if (PAGE_SIZES.includes(prefs?.pageSize)) pageSize = prefs.pageSize;
+          if (['comfortable', 'compact'].includes(prefs?.density)) density = prefs.density;
+        }
+      } catch {
+        // Ignore malformed local view preferences and continue with defaults.
+      } finally {
+        viewPrefsLoaded = true;
+      }
+    }
+
     await Promise.all([loadSubscriptions(), loadHistory()]);
   });
+
+  $: if (browser && viewPrefsLoaded) {
+    localStorage.setItem(
+      VIEW_PREFS_STORAGE_KEY,
+      JSON.stringify({
+        sortBy,
+        sortDir,
+        pageSize,
+        density
+      })
+    );
+  }
 </script>
 
-<div class="section-header">
-  <div>
-    <h1>Subscriptions</h1>
-    <p>This list is the canonical source of truth for every downstream sync.</p>
-  </div>
-  <div class="section-actions">
-    <button type="button" class="btn ghost" on:click={loadSubscriptions} disabled={loading}>
-      Refresh
-    </button>
-  </div>
-</div>
+<svelte:window on:keydown={handleGlobalKeydown} on:click={handleGlobalClick} />
 
-{#if message}
-  <div class="notice notice--success">{message}</div>
-{/if}
-{#if error}
-  <div class="notice">{error}</div>
-{/if}
+<div class="channels-page">
+  <header class="channels-header">
+    <div class="channels-header__title">
+      <span class="header-kicker">Subscriptions</span>
+      <h1>Channels</h1>
+      <p>The canonical list for sync, imports, and connector output. The channel list stays front-and-center; everything else is tucked into tools.</p>
+    </div>
+    <div class="channels-header__stats" aria-label="Channel list stats">
+      {#each headerStatItems as item (item.key)}
+        <span><strong>{item.value}</strong> {item.label}</span>
+      {/each}
+    </div>
+  </header>
 
-<div class="grid-2">
-  <div class="card">
-    <span>Add channel</span>
-    <h3>New subscription</h3>
-    <div class="form-grid">
-      <label class="field">
-        Channel URL or ID
+  {#if message}
+    <div class="notice notice--success" role="status" aria-live="polite">{message}</div>
+  {/if}
+  {#if error}
+    <div class="notice" role="alert">{error}</div>
+  {/if}
+
+  <section class="channel-shell card">
+    <div class="channel-shell__topbar">
+      <label class="search-bar" aria-label="Search channels">
+        <span class="search-bar__icon" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="11" cy="11" r="6.5"></circle>
+            <path d="M16.2 16.2L21 21"></path>
+          </svg>
+        </span>
         <input
           type="text"
-          placeholder="https://www.youtube.com/channel/..."
-          bind:value={newChannel}
+          placeholder="Search channels"
+          bind:value={search}
+          bind:this={searchInputEl}
+          on:input={onSearchInput}
         />
+        {#if !search}
+          <span class="search-bar__shortcut" aria-hidden="true">/</span>
+        {/if}
+        {#if search}
+          <button type="button" class="search-bar__clear" on:click|preventDefault={clearSearch}>
+            Clear
+          </button>
+        {/if}
       </label>
-      <label class="field">
-        Display name
-        <input type="text" placeholder="Optional title" bind:value={newTitle} />
-      </label>
-    </div>
-    <button type="button" class="btn primary" on:click={addSubscription} disabled={adding}>
-      {adding ? 'Adding…' : 'Add subscription'}
-    </button>
-  </div>
-  <div class="card">
-    <span>Search</span>
-    <h3>Filter your list</h3>
-    <label class="field">
-      Search
-      <input type="text" placeholder="Search title, channel, or source" bind:value={search} />
-    </label>
-    <div class="list">
-      <div class="list-item">
-        <div class="list-item__meta">
-          <strong>{filtered.length}</strong>
-          <small>subscriptions shown</small>
-        </div>
-        <span class="badge secondary">Live</span>
-      </div>
-    </div>
-  </div>
-</div>
 
-<div class="card">
-  <div class="section-header">
-    <div>
-      <h2>Library</h2>
-      <p>Edit, update, or remove channels in your canonical list.</p>
-    </div>
-  </div>
-
-  {#if loading}
-    <div class="list">
-      <div class="list-item">
-        <div class="list-item__meta">
-          <strong>Loading subscriptions…</strong>
-          <small>Pulling the current source of truth.</small>
-        </div>
-      </div>
-    </div>
-  {:else if filtered.length === 0}
-    <div class="list">
-      <div class="list-item">
-        <div class="list-item__meta">
-          <strong>No subscriptions yet.</strong>
-          <small>Add your first channel to start syncing.</small>
-        </div>
-      </div>
-    </div>
-  {:else}
-    <div class="subscription-grid">
-      {#each filtered as sub}
-        <div class="subscription-card">
-          {#if editId === sub.id}
-            <div class="form-grid">
-              <label class="field">
-                Title
-                <input type="text" bind:value={editTitle} />
-              </label>
-              <label class="field">
-                Channel ID / URL
-                <input type="text" bind:value={editChannel} />
-              </label>
-            </div>
-            <div class="subscription-actions">
-              <button type="button" class="btn primary" on:click={saveEdit} disabled={saving}>
-                {saving ? 'Saving…' : 'Save'}
+      <div class="topbar-controls">
+        <button
+          type="button"
+          class="pill-btn"
+          class:is-active={addPanelOpen}
+          aria-pressed={addPanelOpen}
+          on:click={() => togglePanel('add')}
+        >
+          Add
+        </button>
+        <button
+          type="button"
+          class="pill-btn"
+          class:is-active={filtersPanelOpen}
+          aria-pressed={filtersPanelOpen}
+          on:click={() => togglePanel('filters')}
+        >
+          Filters
+          {#if activeFilterCount > 0}
+            <span class="pill-btn__badge">{activeFilterCount}</span>
+          {/if}
+        </button>
+        <details class="top-actions-menu" bind:this={topActionsMenuEl}>
+          <summary class="pill-btn" class:is-active={toolsPanelOpen || historyPanelOpen}>More</summary>
+          <div class="top-actions-menu__panel">
+            <div class="top-actions-menu__section">
+              <small>Panels</small>
+              <button type="button" on:click={() => togglePanel('tools')}>
+                {toolsPanelOpen ? 'Hide tools panel' : 'Open tools panel'}
               </button>
-              <button type="button" class="btn ghost" on:click={cancelEdit} disabled={saving}>
-                Cancel
-              </button>
-              <button type="button" class="btn muted quick-delete" on:click={() => removeSubscription(sub)} disabled={saving}>
-                Delete
+              <button type="button" on:click={() => togglePanel('history')}>
+                {historyPanelOpen ? 'Hide history panel' : 'Open history panel'}
               </button>
             </div>
-          {:else}
-            <div class="subscription-row">
-              <div class="subscription-row__lead">
-                {#if brokenAvatars[sub.id]}
-                  <div class="subscription-avatar subscription-avatar--fallback" aria-hidden="true">
-                    {initials(displayName(sub))}
+            <div class="top-actions-menu__section">
+              <small>Quick actions</small>
+              <button
+                type="button"
+                on:click={() => runTopMenuAction(refreshAll)}
+                disabled={loading || historyLoading || bulkBusy}
+              >
+                {loading || historyLoading ? 'Refreshing...' : 'Refresh all'}
+              </button>
+              <button
+                type="button"
+                on:click={() =>
+                  runTopMenuAction(async () => {
+                    exportRows(sortedSubscriptions, 'csv');
+                  })}
+                disabled={!sortedSubscriptions.length}
+              >
+                Export filtered CSV
+              </button>
+              <button
+                type="button"
+                on:click={() =>
+                  runTopMenuAction(async () => {
+                    exportRows(sortedSubscriptions, 'json');
+                  })}
+                disabled={!sortedSubscriptions.length}
+              >
+                Export filtered JSON
+              </button>
+            </div>
+            <div class="top-actions-menu__section">
+              <small>Navigate</small>
+              <a href="/imports" on:click={closeAllDetailsMenus}>Imports</a>
+              <a href="/connectors" on:click={closeAllDetailsMenus}>Connectors</a>
+            </div>
+          </div>
+        </details>
+      </div>
+    </div>
+
+    {#if showFilterChipRow}
+      <div class="chip-scroller" role="tablist" aria-label="Source filters">
+        <button
+          type="button"
+          class="filter-chip"
+          class:is-active={sourceFilter === 'all'}
+          aria-pressed={sourceFilter === 'all'}
+          on:click={() => setSourceFilterValue('all')}
+        >
+          All <span>{stats.total}</span>
+        </button>
+        {#if shouldShowSelectedChip}
+          <button
+            type="button"
+            class="filter-chip"
+            class:is-active={selectedOnly}
+            aria-pressed={selectedOnly}
+            on:click={toggleSelectedOnly}
+          >
+            Selected <span>{selectedCount}</span>
+          </button>
+        {/if}
+        {#each primarySourceChipItems as item}
+          <button
+            type="button"
+            class="filter-chip"
+            class:is-active={sourceFilter === item.source}
+            aria-pressed={sourceFilter === item.source}
+            on:click={() => setSourceFilterValue(item.source)}
+          >
+            {item.source} <span>{item.count}</span>
+          </button>
+        {/each}
+        {#if overflowSourceChipItems.length > 0}
+          <details class="filter-chip-menu" bind:this={sourceChipMenuEl}>
+            <summary class="filter-chip filter-chip--menu">More sources <span>{overflowSourceChipItems.length}</span></summary>
+            <div class="filter-chip-menu__panel">
+              {#each overflowSourceChipItems as item}
+                <button
+                  type="button"
+                  class:is-active={sourceFilter === item.source}
+                  aria-pressed={sourceFilter === item.source}
+                  on:click={() => setSourceFilterValue(item.source)}
+                >
+                  <span>{item.source}</span>
+                  <em>{item.count}</em>
+                </button>
+              {/each}
+            </div>
+          </details>
+        {/if}
+      </div>
+    {/if}
+
+    {#if hasActiveViewFilters}
+      <div class="active-view-bar" aria-label="Active view filters">
+        <div class="active-view-bar__chips">
+          {#if search}
+            <button type="button" class="active-view-chip" on:click={clearSearch}>Search: \"{search}\"</button>
+          {/if}
+          {#if sourceFilter !== 'all'}
+            <button type="button" class="active-view-chip" on:click={() => setSourceFilterValue('all')}>
+              Source: {sourceFilter}
+            </button>
+          {/if}
+          {#if selectedOnly}
+            <button type="button" class="active-view-chip" on:click={toggleSelectedOnly}>Selected only</button>
+          {/if}
+          {#if sortBy !== 'updatedAt' || sortDir !== 'desc'}
+            <button
+              type="button"
+              class="active-view-chip"
+              on:click={() => {
+                sortBy = 'updatedAt';
+                sortDir = 'desc';
+                page = 1;
+              }}
+            >
+              Sort: {sortLabel(sortBy)} {sortDir === 'desc' ? 'Desc' : 'Asc'}
+            </button>
+          {/if}
+          {#if pageSize !== 25}
+            <button type="button" class="active-view-chip" on:click={() => ((pageSize = 25), (page = 1))}>
+              Page size: {pageSize}
+            </button>
+          {/if}
+          {#if density !== 'comfortable'}
+            <button type="button" class="active-view-chip" on:click={() => (density = 'comfortable')}>
+              Density: {density}
+            </button>
+          {/if}
+        </div>
+        <button type="button" class="mini-ghost" on:click={resetViewControls}>Reset view</button>
+      </div>
+    {/if}
+
+    {#if addPanelOpen}
+      <section class="utility-panel" aria-label="Add channel panel">
+        <div class="utility-panel__header">
+          <div>
+            <h2>Add channel</h2>
+            <p>Add a YouTube channel URL/ID and tag its source.</p>
+          </div>
+          <button type="button" class="mini-ghost" on:click={closeAllPanels}>Close</button>
+        </div>
+        <div class="utility-panel__body utility-panel__body--grid4">
+          <label class="field utility-field utility-field--wide">
+            Channel URL or ID
+            <input
+              type="text"
+              placeholder="https://www.youtube.com/channel/... or @creator"
+              bind:value={addChannel}
+              on:keydown={(event) => event.key === 'Enter' && !adding && addSubscription()}
+            />
+          </label>
+          <label class="field utility-field">
+            Display name
+            <input
+              type="text"
+              placeholder="Optional title override"
+              bind:value={addTitle}
+              on:keydown={(event) => event.key === 'Enter' && !adding && addSubscription()}
+            />
+          </label>
+          <label class="field utility-field utility-field--narrow">
+            Source
+            <select bind:value={addSource}>
+              {#each sourceOptions as source}
+                <option value={source}>{source}</option>
+              {/each}
+            </select>
+          </label>
+          <div class="utility-field utility-field--action">
+            <button type="button" class="btn primary" on:click={addSubscription} disabled={adding}>
+              {adding ? 'Adding...' : 'Add channel'}
+            </button>
+          </div>
+        </div>
+      </section>
+    {/if}
+
+    {#if filtersPanelOpen}
+      <section class="utility-panel" aria-label="Filters and view options">
+        <div class="utility-panel__header">
+          <div>
+            <h2>Filters and view</h2>
+            <p>Hide advanced controls here so the channel list stays clean.</p>
+          </div>
+          <button type="button" class="mini-ghost" on:click={closeAllPanels}>Close</button>
+        </div>
+        <div class="utility-panel__body utility-panel__body--grid6">
+          <label class="field utility-field utility-field--wide">
+            Search
+            <input type="text" placeholder="Title, channel ID, source" bind:value={search} on:input={onSearchInput} />
+          </label>
+          <label class="field utility-field">
+            Source filter
+            <select bind:value={sourceFilter} on:change={onFilterChange}>
+              <option value="all">All sources</option>
+              {#each sourceOptions as source}
+                <option value={source}>{source}</option>
+              {/each}
+            </select>
+          </label>
+          <label class="field utility-field">
+            Sort by
+            <select bind:value={sortBy} on:change={onFilterChange}>
+              <option value="updatedAt">Updated</option>
+              <option value="title">Title</option>
+              <option value="channelId">Channel ID</option>
+              <option value="source">Source</option>
+            </select>
+          </label>
+          <label class="field utility-field">
+            Direction
+            <select bind:value={sortDir} on:change={onFilterChange}>
+              <option value="desc">Descending</option>
+              <option value="asc">Ascending</option>
+            </select>
+          </label>
+          <label class="field utility-field">
+            Page size
+            <select bind:value={pageSize} on:change={onFilterChange}>
+              {#each PAGE_SIZES as size}
+                <option value={size}>{size} rows</option>
+              {/each}
+            </select>
+          </label>
+          <label class="field utility-field">
+            Density
+            <select bind:value={density}>
+              <option value="comfortable">Comfortable</option>
+              <option value="compact">Compact</option>
+            </select>
+          </label>
+        </div>
+        <div class="utility-panel__footer">
+          <button type="button" class="mini-ghost" on:click={toggleFilteredSelection} disabled={!sortedSubscriptions.length}>
+            {allFilteredSelected ? 'Unselect filtered' : 'Select filtered'}
+          </button>
+          <button type="button" class="mini-ghost" on:click={() => goToPage(1)} disabled={page === 1}>Go to first page</button>
+          <button type="button" class="mini-ghost" on:click={() => (selectedOnly = false)} disabled={!selectedOnly}>Show all rows</button>
+        </div>
+      </section>
+    {/if}
+
+    {#if toolsPanelOpen}
+      <section class="utility-panel" aria-label="Library tools">
+        <div class="utility-panel__header">
+          <div>
+            <h2>Tools</h2>
+            <p>Refresh, export, and jump to import/connectors workflows.</p>
+          </div>
+          <button type="button" class="mini-ghost" on:click={closeAllPanels}>Close</button>
+        </div>
+        <div class="tools-grid">
+          <button type="button" class="tool-tile" on:click={refreshAll} disabled={loading || historyLoading || bulkBusy}>
+            <strong>{loading || historyLoading ? 'Refreshing...' : 'Refresh all'}</strong>
+            <small>Reload channels and snapshots</small>
+          </button>
+          <button type="button" class="tool-tile" on:click={() => exportRows(sortedSubscriptions, 'csv')} disabled={!sortedSubscriptions.length}>
+            <strong>Export filtered CSV</strong>
+            <small>{sortedSubscriptions.length} rows in current view</small>
+          </button>
+          <button type="button" class="tool-tile" on:click={() => exportRows(sortedSubscriptions, 'json')} disabled={!sortedSubscriptions.length}>
+            <strong>Export filtered JSON</strong>
+            <small>Canonical payload snapshot</small>
+          </button>
+          <button type="button" class="tool-tile" on:click={() => exportRows(selectedRows.length ? selectedRows : sortedSubscriptions, 'json')} disabled={!sortedSubscriptions.length}>
+            <strong>{selectedRows.length ? 'Export selected JSON' : 'Export current JSON'}</strong>
+            <small>{selectedRows.length ? `${selectedRows.length} selected rows` : 'No selection active'}</small>
+          </button>
+          <a class="tool-tile tool-tile--link" href="/imports">
+            <strong>Open imports</strong>
+            <small>YouTube / OPML / NewPipe imports</small>
+          </a>
+          <a class="tool-tile tool-tile--link" href="/connectors">
+            <strong>Open connectors</strong>
+            <small>Invidious / TubeShelf sync sources</small>
+          </a>
+        </div>
+      </section>
+    {/if}
+
+    {#if historyPanelOpen}
+      <section class="utility-panel utility-panel--history" aria-label="Snapshots and restore">
+        <div class="utility-panel__header">
+          <div>
+            <h2>Snapshots and restore</h2>
+            <p>Compare history and restore the canonical list when needed.</p>
+          </div>
+          <div class="history-inline-actions">
+            <button type="button" class="mini-ghost" on:click={loadHistory} disabled={historyLoading || !!restoringVersionId}>
+              {historyLoading ? 'Loading...' : 'Refresh'}
+            </button>
+            <button type="button" class="mini-ghost" on:click={() => openNearestHistory(21)} disabled={!versions.length || versionLoading}>
+              Find ~3 weeks ago
+            </button>
+            <button type="button" class="mini-ghost" on:click={closeAllPanels}>Close</button>
+          </div>
+        </div>
+
+        {#if historyError}
+          <div class="notice">{historyError}</div>
+        {/if}
+
+        <div class="history-layout">
+          <div class="snapshot-column">
+            {#if historyLoading}
+              <div class="empty-state compact">
+                <strong>Loading snapshots...</strong>
+                <small>Fetching restore points.</small>
+              </div>
+            {:else if !versions.length}
+              <div class="empty-state compact">
+                <strong>No snapshots yet</strong>
+                <small>A snapshot appears after a subscription save/delete/import.</small>
+              </div>
+            {:else}
+              <div class="snapshot-stack">
+                {#each versions as version}
+                  <article class="snapshot-item" class:is-active={selectedVersion?.version?.id === version.id}>
+                    <div class="snapshot-item__meta">
+                      <strong>Snapshot #{version.id}</strong>
+                      <small>{formatDateTime(version.createdAt)}</small>
+                      <small>{version.subscriptionCount} subscriptions</small>
+                    </div>
+                    <div class="snapshot-item__actions">
+                      <button type="button" class="mini-ghost" on:click={() => viewVersion(version.id)} disabled={versionLoading}>
+                        {selectedVersion?.version?.id === version.id && versionLoading ? 'Loading...' : 'Compare'}
+                      </button>
+                      <button type="button" class="mini-ghost danger" on:click={() => restoreVersion(version)} disabled={restoringVersionId === version.id}>
+                        {restoringVersionId === version.id ? 'Restoring...' : 'Restore'}
+                      </button>
+                    </div>
+                  </article>
+                {/each}
+              </div>
+            {/if}
+          </div>
+
+          <div class="compare-column">
+            {#if !selectedVersion}
+              <div class="empty-state compact">
+                <strong>No snapshot selected</strong>
+                <small>Select a snapshot and click Compare to preview adds, updates, and removals.</small>
+              </div>
+            {:else}
+              <div class="compare-card">
+                <div class="compare-card__head">
+                  <div>
+                    <strong>Snapshot #{selectedVersion.version?.id}</strong>
+                    <small>{formatDateTime(selectedVersion.version?.createdAt)}</small>
                   </div>
+                  <button
+                    type="button"
+                    class="mini-ghost danger"
+                    on:click={() => restoreVersion(selectedVersion.version)}
+                    disabled={restoringVersionId === selectedVersion.version?.id}
+                  >
+                    {restoringVersionId === selectedVersion.version?.id ? 'Restoring...' : 'Restore snapshot'}
+                  </button>
+                </div>
+
+                <div class="compare-stats">
+                  <div><span>Before</span><strong>{selectedVersion.diff?.summary?.totalBefore ?? 0}</strong></div>
+                  <div><span>After</span><strong>{selectedVersion.diff?.summary?.totalAfter ?? 0}</strong></div>
+                  <div class="accent-add"><span>Add</span><strong>{selectedVersion.diff?.summary?.added ?? 0}</strong></div>
+                  <div class="accent-update"><span>Update</span><strong>{selectedVersion.diff?.summary?.updated ?? 0}</strong></div>
+                  <div class="accent-remove"><span>Remove</span><strong>{selectedVersion.diff?.summary?.removed ?? 0}</strong></div>
+                  <div><span>Unchanged</span><strong>{selectedVersion.diff?.summary?.unchanged ?? 0}</strong></div>
+                </div>
+
+                <div class="diff-tabs">
+                  <button type="button" class:active={diffTab === 'added'} on:click={() => (diffTab = 'added')}>
+                    Added ({selectedVersion.diff?.added?.length ?? 0})
+                  </button>
+                  <button type="button" class:active={diffTab === 'updated'} on:click={() => (diffTab = 'updated')}>
+                    Updated ({selectedVersion.diff?.updated?.length ?? 0})
+                  </button>
+                  <button type="button" class:active={diffTab === 'removed'} on:click={() => (diffTab = 'removed')}>
+                    Removed ({selectedVersion.diff?.removed?.length ?? 0})
+                  </button>
+                  <button type="button" class:active={diffTab === 'unchanged'} on:click={() => (diffTab = 'unchanged')}>
+                    Unchanged ({selectedVersion.diff?.unchangedSample?.length ?? 0})
+                  </button>
+                </div>
+
+                <div class="diff-feed">
+                  {#if diffTab === 'updated'}
+                    {#if !(selectedVersion.diff?.updated?.length)}
+                      <div class="empty-state compact"><small>No metadata updates in this preview.</small></div>
+                    {:else}
+                      {#each activeDiffItems as item}
+                        <div class="diff-row diff-row--stack">
+                          <div>
+                            <span class="diff-label">Before</span>
+                            <strong>{displayName(item.before)}</strong>
+                            <small>{item.before?.channelId} | {normalizeSource(item.before?.source)}</small>
+                          </div>
+                          <div>
+                            <span class="diff-label">After</span>
+                            <strong>{displayName(item.after)}</strong>
+                            <small>{item.after?.channelId} | {normalizeSource(item.after?.source)}</small>
+                          </div>
+                        </div>
+                      {/each}
+                    {/if}
+                  {:else if diffTab === 'added'}
+                    {#if !(selectedVersion.diff?.added?.length)}
+                      <div class="empty-state compact"><small>No additions in this preview.</small></div>
+                    {:else}
+                      {#each activeDiffItems as item}
+                        <div class="diff-row">
+                          <div>
+                            <strong>{displayName(item)}</strong>
+                            <small>{item.channelId}</small>
+                          </div>
+                          <span class={sourceTone(item.source)}>{normalizeSource(item.source)}</span>
+                        </div>
+                      {/each}
+                    {/if}
+                  {:else if diffTab === 'removed'}
+                    {#if !(selectedVersion.diff?.removed?.length)}
+                      <div class="empty-state compact"><small>No removals in this preview.</small></div>
+                    {:else}
+                      {#each activeDiffItems as item}
+                        <div class="diff-row">
+                          <div>
+                            <strong>{displayName(item)}</strong>
+                            <small>{item.channelId}</small>
+                          </div>
+                          <span class={sourceTone(item.source)}>{normalizeSource(item.source)}</span>
+                        </div>
+                      {/each}
+                    {/if}
+                  {:else}
+                    {#if !(selectedVersion.diff?.unchangedSample?.length)}
+                      <div class="empty-state compact"><small>No unchanged sample available.</small></div>
+                    {:else}
+                      {#each activeDiffItems as item}
+                        <div class="diff-row">
+                          <div>
+                            <strong>{displayName(item)}</strong>
+                            <small>{item.channelId}</small>
+                          </div>
+                          <span class={sourceTone(item.source)}>{normalizeSource(item.source)}</span>
+                        </div>
+                      {/each}
+                    {/if}
+                  {/if}
+                </div>
+              </div>
+            {/if}
+          </div>
+        </div>
+      </section>
+    {/if}
+
+    {#if selectedCount > 0}
+      <section class="selection-dock" class:is-open={bulkPanelOpen}>
+        <div class="selection-dock__row">
+          <div class="selection-dock__meta">
+            <strong>{selectedCount} selected</strong>
+            <small>{selectedFilteredCount} in current view</small>
+          </div>
+          <div class="selection-dock__actions">
+            <button type="button" class="mini-ghost" on:click={() => (bulkPanelOpen = !bulkPanelOpen)}>
+              {bulkPanelOpen ? 'Hide bulk actions' : 'Show bulk actions'}
+            </button>
+            <button type="button" class="mini-ghost" on:click={clearSelection} disabled={bulkBusy}>Clear</button>
+          </div>
+        </div>
+        {#if bulkPanelOpen}
+          <div class="selection-dock__panel">
+            <label class="field utility-field utility-field--narrow">
+              Source tag
+              <select bind:value={bulkSource} disabled={bulkBusy}>
+                {#each sourceOptions as source}
+                  <option value={source}>{source}</option>
+                {/each}
+              </select>
+            </label>
+            <button type="button" class="mini-ghost" on:click={bulkApplySource} disabled={bulkBusy}>
+              {bulkBusy ? 'Working...' : 'Apply source'}
+            </button>
+            <button type="button" class="mini-ghost" on:click={() => exportRows(selectedRows, 'csv')} disabled={bulkBusy || !selectedRows.length}>
+              Export CSV
+            </button>
+            <button type="button" class="mini-ghost danger" on:click={bulkDelete} disabled={bulkBusy}>
+              {bulkBusy ? 'Deleting...' : 'Delete selected'}
+            </button>
+          </div>
+        {/if}
+      </section>
+    {/if}
+
+    <div class="list-shell">
+      <div class="list-shell__header">
+        <div>
+          <h2>All channels</h2>
+          <p>
+            {listHeaderStatusText}
+          </p>
+          {#if showListViewMeta}
+            <div class="list-shell__meta">
+              <span>{sortLabel(sortBy)} {sortDir === 'desc' ? 'desc' : 'asc'}</span>
+              <span>{pageSize}/page</span>
+              <span>{density}</span>
+            </div>
+          {/if}
+        </div>
+        <div class="list-shell__header-actions">
+          {#if hasRowData}
+            <button type="button" class="mini-ghost" on:click={togglePageSelection}>
+              {allPageSelected ? 'Unselect page' : 'Select page'}
+            </button>
+          {/if}
+          {#if hasAnySubscriptions || hasActiveViewFilters}
+            <button type="button" class="mini-ghost" on:click={refreshAll} disabled={loading || historyLoading || bulkBusy}>Refresh</button>
+          {/if}
+        </div>
+      </div>
+
+      {#if loading}
+        <div class="empty-state">
+          <strong>Loading channels...</strong>
+          <small>Pulling the canonical list from the backend.</small>
+        </div>
+      {:else if !subscriptions.length}
+        <div class="empty-state empty-state--primary">
+          <div class="empty-state__icon" aria-hidden="true">◎</div>
+          <strong>No subscriptions yet</strong>
+          <small>Start with one channel, or pull in a larger list from imports/connectors. The channel list will become your canonical source of truth.</small>
+          <div class="empty-state__actions">
+            <button type="button" class="mini-ghost" on:click={() => togglePanel('add')}>Add channel</button>
+            <a class="mini-ghost" href="/imports">Open imports</a>
+            <a class="mini-ghost" href="/connectors">Open connectors</a>
+          </div>
+        </div>
+      {:else if !filteredSubscriptions.length}
+        <div class="empty-state">
+          <div class="empty-state__icon" aria-hidden="true">⌕</div>
+          <strong>No channels match this view</strong>
+          <small>Try a different search term, source chip, or reset the view settings.</small>
+          <div class="empty-state__actions">
+            <button type="button" class="mini-ghost" on:click={resetViewControls}>Reset view</button>
+            {#if search}
+              <button type="button" class="mini-ghost" on:click={clearSearch}>Clear search</button>
+            {/if}
+          </div>
+        </div>
+      {:else}
+        <div class="channel-list" class:is-compact={density === 'compact'}>
+          {#each pagedSubscriptions as sub (sub.id)}
+            <article class="channel-row" class:is-selected={selectedIds.has(sub.id)} class:is-editing={editId === sub.id}>
+              <div class="channel-row__leading">
+                <input
+                  type="checkbox"
+                  checked={selectedIds.has(sub.id)}
+                  on:change={(event) => toggleRowSelection(sub.id, event.currentTarget.checked)}
+                  aria-label={`Select ${displayName(sub)}`}
+                />
+                {#if brokenAvatars[sub.id]}
+                  <div class="channel-avatar channel-avatar--fallback" aria-hidden="true">{initials(displayName(sub))}</div>
                 {:else}
                   <img
-                    class="subscription-avatar"
+                    class="channel-avatar"
                     src={avatarUrl(sub.channelId)}
-                    alt={`${displayName(sub)} profile`}
+                    alt={`${displayName(sub)} avatar`}
                     loading="lazy"
                     decoding="async"
                     on:error={() => markBrokenAvatar(sub.id)}
                   />
                 {/if}
-                <div class="subscription-meta">
-                  <strong>{displayName(sub)}</strong>
-                  <small>{sub.channelId}</small>
-                  <small>{sub.source || 'manual'} · {formatUpdatedAt(sub.updatedAt)}</small>
-                </div>
               </div>
-              <button
-                type="button"
-                class="btn muted quick-delete"
-                on:click={() => removeSubscription(sub)}
-                aria-label={`Delete ${displayName(sub)}`}
-                title="Delete"
-              >
-                Delete
-              </button>
-            </div>
-            <div class="subscription-actions">
-              <button type="button" class="btn ghost" on:click={() => startEdit(sub)}>
-                Edit
-              </button>
-            </div>
+
+              <div class="channel-row__content">
+                {#if editId === sub.id}
+                  <div class="channel-editor">
+                    <label class="field utility-field utility-field--wide">
+                      Channel name
+                      <input type="text" bind:value={editTitle} />
+                    </label>
+                    <label class="field utility-field utility-field--wide">
+                      Channel URL or ID
+                      <input type="text" bind:value={editChannel} />
+                    </label>
+                    <label class="field utility-field utility-field--narrow">
+                      Source
+                      <select bind:value={editSource}>
+                        {#each sourceOptions as source}
+                          <option value={source}>{source}</option>
+                        {/each}
+                      </select>
+                    </label>
+                    <div class="channel-editor__actions">
+                      <button type="button" class="mini-ghost" on:click={saveEdit} disabled={savingId === sub.id}>
+                        {savingId === sub.id ? 'Saving...' : 'Save'}
+                      </button>
+                      <button type="button" class="mini-ghost" on:click={cancelEdit} disabled={savingId === sub.id}>Cancel</button>
+                      <button
+                        type="button"
+                        class="mini-ghost danger"
+                        on:click={() => removeSubscription(sub)}
+                        disabled={savingId === sub.id || deletingId === sub.id}
+                      >
+                        {deletingId === sub.id ? 'Deleting...' : 'Delete'}
+                      </button>
+                    </div>
+                  </div>
+                {:else}
+                  <div class="channel-meta">
+                    <div class="channel-meta__line1">
+                      <strong>{displayName(sub)}</strong>
+                      <span class={sourceTone(sub.source)}>{normalizeSource(sub.source)}</span>
+                    </div>
+                    <div class="channel-meta__line2">
+                      <code>{sub.channelId}</code>
+                    </div>
+                    <div class="channel-meta__line3">
+                      <span>Updated {formatShortDate(sub.updatedAt)}</span>
+                      <span>ID {sub.id}</span>
+                    </div>
+                  </div>
+                {/if}
+              </div>
+
+              <div class="channel-row__actions">
+                {#if editId !== sub.id}
+                  <a class="mini-ghost" href={channelUrl(sub.channelId)} target="_blank" rel="noopener noreferrer">Open</a>
+                  <details class="row-menu">
+                    <summary class="mini-ghost" aria-label={`More actions for ${displayName(sub)}`}>More</summary>
+                    <div class="row-menu__panel">
+                      <button
+                        type="button"
+                        on:click={() => {
+                          closeAllDetailsMenus();
+                          startEdit(sub);
+                        }}
+                      >
+                        Edit channel
+                      </button>
+                      <button
+                        type="button"
+                        on:click={() => {
+                          closeAllDetailsMenus();
+                          copyText(sub.channelId, 'Channel ID');
+                        }}
+                      >
+                        Copy channel ID
+                      </button>
+                      <button
+                        type="button"
+                        on:click={() => {
+                          closeAllDetailsMenus();
+                          copyText(sub.id, 'Subscription ID');
+                        }}
+                      >
+                        Copy subscription ID
+                      </button>
+                      <button
+                        type="button"
+                        class="danger"
+                        on:click={() => {
+                          closeAllDetailsMenus();
+                          removeSubscription(sub);
+                        }}
+                        disabled={deletingId === sub.id}
+                      >
+                        {deletingId === sub.id ? 'Deleting...' : 'Delete channel'}
+                      </button>
+                    </div>
+                  </details>
+                {:else}
+                  <span class="row-editing-note">Editing</span>
+                {/if}
+              </div>
+            </article>
+          {/each}
+        </div>
+      {/if}
+
+      <footer class="pagination-strip">
+        <div class="pagination-strip__info">
+          {#if hasAnySubscriptions}
+            <span>Page {page} / {totalPages}</span>
+          {/if}
+          <span>{visibleRangeLabel}</span>
+          {#if selectedOnly}
+            <span class="subtle-pill">Selected view</span>
           {/if}
         </div>
-      {/each}
+        {#if showPaginationControls}
+          <div class="pagination-strip__actions">
+            <button type="button" class="mini-ghost" on:click={() => goToPage(1)} disabled={page === 1}>First</button>
+            <button type="button" class="mini-ghost" on:click={() => goToPage(page - 1)} disabled={page === 1}>Prev</button>
+            <button type="button" class="mini-ghost" on:click={() => goToPage(page + 1)} disabled={page >= totalPages}>Next</button>
+            <button type="button" class="mini-ghost" on:click={() => goToPage(totalPages)} disabled={page >= totalPages}>Last</button>
+          </div>
+        {/if}
+      </footer>
     </div>
-  {/if}
+  </section>
 </div>
 
-<div class="card">
-  <div class="section-header">
-    <div>
-      <h2>History & Restore</h2>
-      <p>Review older snapshots, compare changes, and restore previous states.</p>
-    </div>
-    <div class="section-actions">
-      <button type="button" class="btn ghost" on:click={loadHistory} disabled={historyLoading || restoring}>
-        {historyLoading ? 'Loading…' : 'Refresh history'}
-      </button>
-      <button type="button" class="btn muted" on:click={openThreeWeeksAgo} disabled={!versions.length || versionLoading}>
-        Find ~3 weeks ago
-      </button>
-    </div>
-  </div>
+<style>
+  .channels-page {
+    display: grid;
+    gap: 16px;
+  }
 
-  {#if historyError}
-    <div class="notice">{historyError}</div>
-  {/if}
+  .channels-header {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
 
-  {#if historyLoading}
-    <div class="list">
-      <div class="list-item">
-        <div class="list-item__meta">
-          <strong>Loading history…</strong>
-          <small>Fetching subscription snapshots.</small>
-        </div>
-      </div>
-    </div>
-  {:else if versions.length === 0}
-    <div class="list">
-      <div class="list-item">
-        <div class="list-item__meta">
-          <strong>No history yet.</strong>
-          <small>The first snapshot appears after your next subscription change.</small>
-        </div>
-      </div>
-    </div>
-  {:else}
-    <div class="list">
-      {#each versions as version}
-        <div class="list-item">
-          <div class="list-item__meta">
-            <strong>Version #{version.id}</strong>
-            <small>{new Date(version.createdAt).toLocaleString()} · {version.subscriptionCount} subscriptions</small>
-          </div>
-          <div class="version-actions">
-            <button
-              type="button"
-              class="btn ghost"
-              on:click={() => viewVersion(version.id)}
-              disabled={versionLoading}
-            >
-              Compare
-            </button>
-            <button
-              type="button"
-              class="btn muted"
-              on:click={() => restoreVersion(version)}
-              disabled={restoring}
-            >
-              Restore
-            </button>
-          </div>
-        </div>
-      {/each}
-    </div>
-  {/if}
-</div>
+  .channels-header__title {
+    display: grid;
+    gap: 4px;
+    max-width: 76ch;
+  }
 
-{#if selectedVersion}
-  <div class="card">
-    <div class="section-header">
-      <div>
-        <h2>Change Preview</h2>
-        <p>
-          Compared current list to version #{selectedVersion.version?.id}
-          from {new Date(selectedVersion.version?.createdAt).toLocaleString()}.
-        </p>
-      </div>
-      <span class="badge secondary">{selectedVersion.version?.subscriptionCount ?? 0} subs in snapshot</span>
-    </div>
+  .header-kicker {
+    font-size: 0.74rem;
+    text-transform: uppercase;
+    letter-spacing: 0.1em;
+    color: var(--text-muted);
+    font-weight: 700;
+  }
 
-    <div class="grid-3">
-      <div class="stat">
-        <span>Will Add</span>
-        <strong>{selectedVersion.diff?.summary?.added ?? 0}</strong>
-      </div>
-      <div class="stat">
-        <span>Will Update</span>
-        <strong>{selectedVersion.diff?.summary?.updated ?? 0}</strong>
-      </div>
-      <div class="stat">
-        <span>Will Remove</span>
-        <strong>{selectedVersion.diff?.summary?.removed ?? 0}</strong>
-      </div>
-    </div>
+  .channels-header h1 {
+    font-size: clamp(1.9rem, 2.8vw, 2.4rem);
+    line-height: 1.05;
+  }
 
-    <div class="grid-2">
-      <div class="list">
-        <div class="list-item">
-          <div class="list-item__meta">
-            <strong>Additions</strong>
-            <small>{(selectedVersion.diff?.added ?? []).slice(0, 8).map((it) => it.title || it.channelId).join(' · ') || 'None'}</small>
-          </div>
-        </div>
-      </div>
-      <div class="list">
-        <div class="list-item">
-          <div class="list-item__meta">
-            <strong>Updates</strong>
-            <small>
-              {(selectedVersion.diff?.updated ?? [])
-                .slice(0, 8)
-                .map((it) => renderUpdateLabel(it))
-                .join(' · ') || 'None'}
-            </small>
-          </div>
-        </div>
-      </div>
-      <div class="list">
-        <div class="list-item">
-          <div class="list-item__meta">
-            <strong>Removals</strong>
-            <small>{(selectedVersion.diff?.removed ?? []).slice(0, 8).map((it) => it.title || it.channelId).join(' · ') || 'None'}</small>
-          </div>
-        </div>
-      </div>
-    </div>
-  </div>
-{/if}
+  .channels-header p {
+    color: var(--text-muted);
+    max-width: 72ch;
+  }
+
+  .channels-header__stats {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+
+  .channels-header__stats span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 12px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    font-size: 0.84rem;
+    color: var(--text-muted);
+  }
+
+  .channels-header__stats strong {
+    color: var(--text);
+    font-family: 'Space Grotesk', 'Manrope', sans-serif;
+  }
+
+  .channel-shell {
+    padding: 14px;
+    display: grid;
+    gap: 12px;
+    background:
+      linear-gradient(180deg, color-mix(in srgb, var(--surface) 92%, transparent), color-mix(in srgb, var(--surface-2) 84%, transparent));
+    border-radius: 22px;
+  }
+
+  .channel-shell__topbar {
+    display: grid;
+    grid-template-columns: minmax(280px, 1fr) auto;
+    gap: 12px;
+    align-items: center;
+  }
+
+  .search-bar {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    min-height: 52px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--border) 85%, transparent);
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
+    padding: 0 12px 0 10px;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  }
+
+  .search-bar:focus-within {
+    border-color: color-mix(in srgb, #ff3d00 24%, var(--border));
+    box-shadow:
+      inset 0 1px 0 rgba(255, 255, 255, 0.28),
+      0 0 0 3px color-mix(in srgb, #ff3d00 10%, transparent);
+  }
+
+  .search-bar__icon {
+    width: 30px;
+    height: 30px;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    color: color-mix(in srgb, var(--text) 78%, var(--accent-2));
+    background: color-mix(in srgb, var(--surface-2) 72%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+    flex: 0 0 auto;
+  }
+
+  .search-bar__icon svg {
+    width: 15px;
+    height: 15px;
+  }
+
+  .search-bar input {
+    width: 100%;
+    border: none;
+    background: transparent;
+    color: var(--text);
+    font: inherit;
+    min-height: 48px;
+  }
+
+  .search-bar input:focus {
+    outline: none;
+  }
+
+  .search-bar__shortcut {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 22px;
+    height: 22px;
+    border-radius: 7px;
+    border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
+    background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+    color: var(--text-muted);
+    font-size: 0.73rem;
+    font-weight: 700;
+    line-height: 1;
+    flex: 0 0 auto;
+  }
+
+  .search-bar__clear {
+    border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+    background: color-mix(in srgb, var(--surface-2) 82%, transparent);
+    color: var(--text-muted);
+    border-radius: 999px;
+    padding: 5px 8px;
+    font: inherit;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .search-bar__clear:hover {
+    background: color-mix(in srgb, var(--surface-2) 95%, transparent);
+    color: var(--text);
+  }
+
+  .topbar-controls {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+
+  .pill-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 10px 14px;
+    font: inherit;
+    font-weight: 600;
+    line-height: 1;
+    min-height: 44px;
+    transition: background 0.16s ease, border-color 0.16s ease, transform 0.16s ease;
+  }
+
+  .pill-btn:hover:not(:disabled) {
+    transform: translateY(-1px);
+    background: color-mix(in srgb, var(--surface-2) 86%, transparent);
+  }
+
+  .pill-btn.is-active {
+    border-color: color-mix(in srgb, #ff3d00 35%, var(--border));
+    background: color-mix(in srgb, #ff3d00 9%, var(--surface));
+    box-shadow: 0 0 0 1px color-mix(in srgb, #ff3d00 18%, transparent);
+  }
+
+  .pill-btn__badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, #ff3d00 24%, transparent);
+    background: color-mix(in srgb, #ff3d00 10%, transparent);
+    color: color-mix(in srgb, var(--text) 88%, #ff3d00);
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 1;
+    padding: 0 5px;
+  }
+
+  .top-actions-menu {
+    position: relative;
+  }
+
+  .top-actions-menu > summary {
+    list-style: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+  }
+
+  .top-actions-menu > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .top-actions-menu[open] > summary {
+    border-color: color-mix(in srgb, #ff3d00 32%, var(--border));
+    background: color-mix(in srgb, #ff3d00 9%, var(--surface));
+  }
+
+  .top-actions-menu__panel {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 8px);
+    z-index: 40;
+    width: min(320px, 90vw);
+    border-radius: 14px;
+    border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    box-shadow: var(--shadow);
+    padding: 8px;
+    display: grid;
+    gap: 6px;
+  }
+
+  .top-actions-menu__section {
+    display: grid;
+    gap: 4px;
+    padding: 4px;
+    border-radius: 10px;
+    background: color-mix(in srgb, var(--surface-2) 55%, transparent);
+  }
+
+  .top-actions-menu__section small {
+    font-size: 0.68rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--text-muted);
+    font-weight: 700;
+    padding: 3px 6px 1px;
+  }
+
+  .top-actions-menu__section button,
+  .top-actions-menu__section a {
+    border: none;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    font: inherit;
+    font-weight: 600;
+    font-size: 0.86rem;
+    border-radius: 9px;
+    padding: 8px 10px;
+    text-decoration: none;
+  }
+
+  .top-actions-menu__section button:hover:not(:disabled),
+  .top-actions-menu__section a:hover {
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
+  }
+
+  .top-actions-menu__section button:disabled {
+    opacity: 0.5;
+  }
+
+  .chip-scroller {
+    display: flex;
+    gap: 8px;
+    overflow-x: auto;
+    padding: 2px 2px 6px;
+    scrollbar-width: thin;
+  }
+
+  .filter-chip {
+    flex: 0 0 auto;
+    border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+    background: color-mix(in srgb, var(--surface) 84%, transparent);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 8px 12px;
+    font: inherit;
+    font-weight: 600;
+    font-size: 0.84rem;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .filter-chip span {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+    padding: 2px 7px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--surface-2) 76%, transparent);
+    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+  }
+
+  .filter-chip.is-active {
+    border-color: color-mix(in srgb, #ff3d00 32%, var(--border));
+    background: color-mix(in srgb, #ff3d00 11%, var(--surface));
+    box-shadow: 0 0 0 1px color-mix(in srgb, #ff3d00 14%, transparent);
+  }
+
+  .filter-chip.is-active span {
+    background: color-mix(in srgb, #ff3d00 14%, transparent);
+    border-color: color-mix(in srgb, #ff3d00 20%, transparent);
+    color: color-mix(in srgb, var(--text) 86%, #ff3d00);
+  }
+
+  .filter-chip-menu {
+    position: relative;
+    flex: 0 0 auto;
+  }
+
+  .filter-chip-menu > summary {
+    list-style: none;
+  }
+
+  .filter-chip-menu > summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .filter-chip--menu {
+    cursor: pointer;
+  }
+
+  .filter-chip-menu[open] > summary {
+    border-color: color-mix(in srgb, var(--accent-2) 26%, var(--border));
+    background: color-mix(in srgb, var(--accent-2) 8%, var(--surface));
+  }
+
+  .filter-chip-menu__panel {
+    position: absolute;
+    left: 0;
+    top: calc(100% + 8px);
+    z-index: 35;
+    min-width: 220px;
+    max-width: 320px;
+    max-height: 300px;
+    overflow: auto;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--border) 86%, transparent);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    box-shadow: var(--shadow);
+    padding: 6px;
+    display: grid;
+    gap: 4px;
+  }
+
+  .filter-chip-menu__panel button {
+    border: none;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    font: inherit;
+    border-radius: 9px;
+    padding: 7px 9px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .filter-chip-menu__panel button:hover {
+    background: color-mix(in srgb, var(--surface-2) 84%, transparent);
+  }
+
+  .filter-chip-menu__panel button.is-active {
+    background: color-mix(in srgb, #ff3d00 8%, transparent);
+    box-shadow: inset 0 0 0 1px color-mix(in srgb, #ff3d00 16%, transparent);
+  }
+
+  .filter-chip-menu__panel button span {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .filter-chip-menu__panel button em {
+    font-style: normal;
+    color: var(--text-muted);
+    font-size: 0.78rem;
+  }
+
+  .active-view-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    border-radius: 14px;
+    border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+    background: color-mix(in srgb, var(--surface-2) 62%, transparent);
+    padding: 8px;
+  }
+
+  .active-view-bar__chips {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    min-width: 0;
+  }
+
+  .active-view-chip {
+    border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 6px 10px;
+    font: inherit;
+    font-size: 0.8rem;
+    line-height: 1;
+    max-width: min(40ch, 100%);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .active-view-chip:hover {
+    background: color-mix(in srgb, var(--surface-2) 86%, transparent);
+  }
+
+  .utility-panel {
+    border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+    border-radius: 18px;
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
+    box-shadow: var(--shadow-soft);
+    padding: 12px;
+    display: grid;
+    gap: 10px;
+    animation: panel-enter 160ms ease;
+  }
+
+  .utility-panel--history {
+    gap: 12px;
+  }
+
+  @keyframes panel-enter {
+    from {
+      opacity: 0;
+      transform: translateY(-4px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .utility-panel__header {
+    display: flex;
+    gap: 10px;
+    justify-content: space-between;
+    align-items: flex-start;
+    flex-wrap: wrap;
+  }
+
+  .utility-panel__header h2 {
+    font-size: 1.12rem;
+    margin: 0;
+  }
+
+  .utility-panel__header p {
+    color: var(--text-muted);
+    margin-top: 2px;
+    font-size: 0.9rem;
+  }
+
+  .utility-panel__body {
+    display: grid;
+    gap: 10px;
+    align-items: end;
+  }
+
+  .utility-panel__body--grid4 {
+    grid-template-columns: 1.8fr 1.2fr 0.8fr auto;
+  }
+
+  .utility-panel__body--grid6 {
+    grid-template-columns: 1.8fr repeat(5, minmax(0, 1fr));
+  }
+
+  .utility-panel__footer {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .utility-field {
+    margin: 0;
+  }
+
+  .utility-field--wide {
+    min-width: 0;
+  }
+
+  .utility-field--narrow {
+    min-width: 150px;
+  }
+
+  .utility-field--action {
+    display: flex;
+    align-items: end;
+  }
+
+  .utility-field--action :global(.btn) {
+    min-width: 132px;
+  }
+
+  .mini-ghost {
+    border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 8px 12px;
+    font: inherit;
+    font-weight: 600;
+    font-size: 0.84rem;
+    line-height: 1.15;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    gap: 6px;
+  }
+
+  .mini-ghost:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--surface-2) 84%, transparent);
+  }
+
+  .mini-ghost:focus-visible,
+  .pill-btn:focus-visible,
+  .filter-chip:focus-visible,
+  .active-view-chip:focus-visible,
+  .search-bar__clear:focus-visible,
+  .top-actions-menu__section button:focus-visible,
+  .top-actions-menu__section a:focus-visible,
+  .filter-chip-menu__panel button:focus-visible,
+  .row-menu__panel button:focus-visible {
+    outline: none;
+    box-shadow: 0 0 0 3px color-mix(in srgb, var(--accent-2) 14%, transparent);
+    border-color: color-mix(in srgb, var(--accent-2) 30%, var(--border));
+  }
+
+  .mini-ghost.danger {
+    border-color: color-mix(in srgb, #c62828 28%, var(--border));
+    color: color-mix(in srgb, #c62828 72%, var(--text));
+  }
+
+  .mini-ghost:disabled {
+    opacity: 0.55;
+  }
+
+  .tools-grid {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .tool-tile {
+    text-align: left;
+    border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+    background: color-mix(in srgb, var(--surface-2) 72%, var(--surface));
+    border-radius: 14px;
+    padding: 12px;
+    display: grid;
+    gap: 2px;
+    color: inherit;
+    text-decoration: none;
+    box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  }
+
+  .tool-tile:hover:not(:disabled) {
+    border-color: color-mix(in srgb, var(--accent-2) 26%, var(--border));
+    background: color-mix(in srgb, var(--accent-2) 6%, var(--surface));
+  }
+
+  .tool-tile:disabled {
+    opacity: 0.55;
+  }
+
+  .tool-tile strong {
+    font-size: 0.95rem;
+  }
+
+  .tool-tile small {
+    color: var(--text-muted);
+  }
+
+  .history-inline-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+  }
+
+  .history-layout {
+    display: grid;
+    grid-template-columns: minmax(240px, 0.9fr) minmax(0, 1.4fr);
+    gap: 12px;
+  }
+
+  .snapshot-column,
+  .compare-column {
+    min-width: 0;
+  }
+
+  .snapshot-stack {
+    display: grid;
+    gap: 8px;
+    max-height: 340px;
+    overflow: auto;
+    padding-right: 2px;
+  }
+
+  .snapshot-item {
+    border-radius: 14px;
+    border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+    background: color-mix(in srgb, var(--surface-2) 75%, transparent);
+    padding: 10px;
+    display: grid;
+    gap: 8px;
+  }
+
+  .snapshot-item.is-active {
+    border-color: color-mix(in srgb, #ff3d00 26%, var(--border));
+    box-shadow: 0 0 0 1px color-mix(in srgb, #ff3d00 12%, transparent);
+  }
+
+  .snapshot-item__meta {
+    display: grid;
+    gap: 2px;
+  }
+
+  .snapshot-item__meta small {
+    color: var(--text-muted);
+    font-size: 0.8rem;
+  }
+
+  .snapshot-item__actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .compare-card {
+    border-radius: 16px;
+    border: 1px solid color-mix(in srgb, var(--border) 82%, transparent);
+    background: color-mix(in srgb, var(--surface-2) 68%, var(--surface));
+    padding: 10px;
+    display: grid;
+    gap: 10px;
+    min-height: 100%;
+  }
+
+  .compare-card__head {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .compare-card__head small {
+    display: block;
+    color: var(--text-muted);
+    margin-top: 2px;
+  }
+
+  .compare-stats {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .compare-stats > div {
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+    background: color-mix(in srgb, var(--surface) 84%, transparent);
+    padding: 8px 10px;
+    display: grid;
+    gap: 2px;
+  }
+
+  .compare-stats span {
+    font-size: 0.72rem;
+    color: var(--text-muted);
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    font-weight: 700;
+  }
+
+  .compare-stats strong {
+    font-family: 'Space Grotesk', 'Manrope', sans-serif;
+    font-size: 1rem;
+    line-height: 1.05;
+  }
+
+  .compare-stats .accent-add { border-color: color-mix(in srgb, var(--accent-3) 30%, var(--border)); }
+  .compare-stats .accent-update { border-color: color-mix(in srgb, var(--accent-2) 30%, var(--border)); }
+  .compare-stats .accent-remove { border-color: color-mix(in srgb, #c62828 25%, var(--border)); }
+
+  .diff-tabs {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 8px;
+  }
+
+  .diff-tabs button {
+    border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    color: var(--text);
+    border-radius: 10px;
+    padding: 8px 10px;
+    font: inherit;
+    font-weight: 600;
+    text-align: left;
+  }
+
+  .diff-tabs button.active {
+    border-color: color-mix(in srgb, #ff3d00 26%, var(--border));
+    background: color-mix(in srgb, #ff3d00 8%, var(--surface));
+  }
+
+  .diff-feed {
+    display: grid;
+    gap: 8px;
+    max-height: 260px;
+    overflow: auto;
+    padding-right: 2px;
+  }
+
+  .diff-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 10px;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--border) 74%, transparent);
+    background: color-mix(in srgb, var(--surface) 80%, transparent);
+    padding: 9px 10px;
+  }
+
+  .diff-row > div {
+    min-width: 0;
+    display: grid;
+    gap: 2px;
+  }
+
+  .diff-row strong,
+  .diff-row small {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .diff-row small {
+    color: var(--text-muted);
+    font-size: 0.77rem;
+  }
+
+  .diff-row--stack {
+    display: grid;
+    align-items: stretch;
+  }
+
+  .diff-row--stack > div {
+    border-radius: 10px;
+    border: 1px solid color-mix(in srgb, var(--border) 65%, transparent);
+    padding: 8px;
+    background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+  }
+
+  .diff-label {
+    font-size: 0.71rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-muted);
+    font-weight: 700;
+  }
+
+  .selection-dock {
+    border-radius: 16px;
+    border: 1px solid color-mix(in srgb, #ff3d00 16%, var(--border));
+    background: color-mix(in srgb, #ff3d00 4%, var(--surface));
+    padding: 10px;
+    display: grid;
+    gap: 8px;
+  }
+
+  .selection-dock__row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+
+  .selection-dock__meta {
+    display: grid;
+    gap: 2px;
+  }
+
+  .selection-dock__meta small {
+    color: var(--text-muted);
+  }
+
+  .selection-dock__actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .selection-dock__panel {
+    display: grid;
+    grid-template-columns: minmax(180px, 1fr) auto auto auto;
+    gap: 8px;
+    align-items: end;
+  }
+
+  .list-shell {
+    border-radius: 18px;
+    border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+    background:
+      radial-gradient(900px 240px at -10% 0%, color-mix(in srgb, var(--accent-2) 5%, transparent), transparent 60%),
+      color-mix(in srgb, var(--surface) 92%, transparent);
+    padding: 12px;
+    display: grid;
+    gap: 10px;
+  }
+
+  .list-shell__header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+
+  .list-shell__header h2 {
+    font-size: 1.16rem;
+    margin: 0;
+  }
+
+  .list-shell__header p {
+    margin: 2px 0 0;
+    color: var(--text-muted);
+    font-size: 0.9rem;
+  }
+
+  .list-shell__meta {
+    margin-top: 8px;
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    color: var(--text-muted);
+    font-size: 0.76rem;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    font-weight: 700;
+  }
+
+  .list-shell__meta span {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+    background: color-mix(in srgb, var(--surface) 82%, transparent);
+  }
+
+  .list-shell__header-actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .channel-list {
+    display: grid;
+    gap: 8px;
+  }
+
+  .channel-list.is-compact {
+    gap: 6px;
+  }
+
+  .channel-row {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    gap: 12px;
+    align-items: center;
+    border-radius: 16px;
+    border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+    background: color-mix(in srgb, var(--surface-2) 74%, var(--surface));
+    padding: 10px 12px;
+    transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+  }
+
+  .channel-list.is-compact .channel-row {
+    padding-top: 8px;
+    padding-bottom: 8px;
+  }
+
+  .channel-row:hover {
+    border-color: color-mix(in srgb, var(--accent-2) 22%, var(--border));
+    box-shadow: var(--shadow-soft);
+    transform: translateY(-1px);
+  }
+
+  .channel-row.is-selected {
+    border-color: color-mix(in srgb, #ff3d00 24%, var(--border));
+    background: color-mix(in srgb, #ff3d00 5%, var(--surface));
+  }
+
+  .channel-row.is-editing {
+    align-items: start;
+  }
+
+  .channel-row__leading {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .channel-row__leading input[type='checkbox'] {
+    width: 16px;
+    height: 16px;
+    margin: 0;
+    accent-color: #ff3d00;
+  }
+
+  .channel-avatar {
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    object-fit: cover;
+    border: 1px solid color-mix(in srgb, var(--border) 76%, transparent);
+    background: color-mix(in srgb, var(--surface) 90%, transparent);
+    flex: 0 0 auto;
+  }
+
+  .channel-avatar--fallback {
+    display: grid;
+    place-items: center;
+    font-weight: 700;
+    font-size: 0.95rem;
+    background:
+      linear-gradient(145deg, color-mix(in srgb, #ff3d00 14%, var(--surface)), color-mix(in srgb, var(--accent-2) 10%, var(--surface)));
+    color: var(--text);
+  }
+
+  .channel-row__content {
+    min-width: 0;
+  }
+
+  .channel-meta {
+    display: grid;
+    gap: 4px;
+    min-width: 0;
+  }
+
+  .channel-meta__line1 {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .channel-meta__line1 strong {
+    font-size: 1rem;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+
+  .channel-meta__line2 code {
+    display: inline-block;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    border: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+    border-radius: 999px;
+    padding: 4px 10px;
+    background: color-mix(in srgb, var(--surface) 84%, transparent);
+    color: var(--text-muted);
+    font-size: 0.78rem;
+    font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+  }
+
+  .channel-meta__line3 {
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    color: var(--text-muted);
+    font-size: 0.8rem;
+  }
+
+  .channel-row__actions {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  @media (hover: hover) and (pointer: fine) {
+    .channel-row__actions {
+      opacity: 0.78;
+      transition: opacity 0.16s ease;
+    }
+
+    .channel-row:hover .channel-row__actions,
+    .channel-row:focus-within .channel-row__actions,
+    .channel-row.is-editing .channel-row__actions {
+      opacity: 1;
+    }
+  }
+
+  .row-editing-note {
+    font-size: 0.82rem;
+    color: var(--text-muted);
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+  }
+
+  .channel-editor {
+    display: grid;
+    grid-template-columns: 1.2fr 1.4fr 0.8fr auto;
+    gap: 8px;
+    align-items: end;
+  }
+
+  .channel-editor__actions {
+    display: flex;
+    gap: 6px;
+    flex-wrap: wrap;
+    align-items: end;
+  }
+
+  .row-menu {
+    position: relative;
+  }
+
+  .row-menu summary {
+    list-style: none;
+    display: inline-flex;
+  }
+
+  .row-menu summary::-webkit-details-marker {
+    display: none;
+  }
+
+  .row-menu[open] summary {
+    border-color: color-mix(in srgb, var(--accent-2) 28%, var(--border));
+    background: color-mix(in srgb, var(--accent-2) 8%, var(--surface));
+  }
+
+  .row-menu__panel {
+    position: absolute;
+    right: 0;
+    top: calc(100% + 6px);
+    min-width: 200px;
+    z-index: 30;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+    box-shadow: var(--shadow);
+    padding: 6px;
+    display: grid;
+    gap: 4px;
+  }
+
+  .row-menu__panel button {
+    border: none;
+    background: transparent;
+    color: var(--text);
+    text-align: left;
+    font: inherit;
+    padding: 8px 10px;
+    border-radius: 9px;
+  }
+
+  .row-menu__panel button:hover:not(:disabled) {
+    background: color-mix(in srgb, var(--surface-2) 86%, transparent);
+  }
+
+  .row-menu__panel button.danger {
+    color: color-mix(in srgb, #c62828 72%, var(--text));
+  }
+
+  .row-menu__panel button:disabled {
+    opacity: 0.55;
+  }
+
+  .source-pill {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    border: 1px solid var(--badge-border);
+    background: var(--badge-bg);
+    color: var(--text);
+    padding: 4px 9px;
+    font-size: 0.75rem;
+    font-weight: 700;
+    line-height: 1;
+    white-space: nowrap;
+  }
+
+  .source-pill--manual {
+    border-color: color-mix(in srgb, #ff3d00 20%, var(--border));
+    background: color-mix(in srgb, #ff3d00 8%, transparent);
+  }
+
+  .source-pill--import {
+    border-color: color-mix(in srgb, var(--accent-2) 28%, var(--border));
+    background: color-mix(in srgb, var(--accent-2) 8%, transparent);
+  }
+
+  .source-pill--connector {
+    border-color: color-mix(in srgb, var(--accent-3) 28%, var(--border));
+    background: color-mix(in srgb, var(--accent-3) 9%, transparent);
+  }
+
+  .pagination-strip {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
+    padding-top: 8px;
+  }
+
+  .pagination-strip__info {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    color: var(--text-muted);
+    font-size: 0.83rem;
+  }
+
+  .pagination-strip__actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  .subtle-pill {
+    display: inline-flex;
+    align-items: center;
+    border-radius: 999px;
+    border: 1px solid color-mix(in srgb, #ff3d00 20%, var(--border));
+    background: color-mix(in srgb, #ff3d00 7%, transparent);
+    padding: 4px 8px;
+    color: var(--text);
+  }
+
+  .empty-state {
+    display: grid;
+    place-items: center;
+    gap: 6px;
+    text-align: center;
+    min-height: 160px;
+    border-radius: 16px;
+    border: 1px dashed color-mix(in srgb, var(--border) 78%, transparent);
+    background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+    padding: 18px;
+  }
+
+  .empty-state.compact {
+    min-height: 0;
+    padding: 14px;
+  }
+
+  .empty-state--primary {
+    min-height: 220px;
+    background:
+      radial-gradient(380px 160px at 50% 0%, color-mix(in srgb, var(--accent-2) 7%, transparent), transparent 75%),
+      color-mix(in srgb, var(--surface-2) 74%, transparent);
+  }
+
+  .empty-state__icon {
+    width: 42px;
+    height: 42px;
+    border-radius: 50%;
+    display: grid;
+    place-items: center;
+    border: 1px solid color-mix(in srgb, #ff3d00 24%, var(--border));
+    background: color-mix(in srgb, #ff3d00 8%, transparent);
+    color: color-mix(in srgb, var(--text) 90%, #ff3d00);
+    font-weight: 700;
+    font-size: 1rem;
+    margin-bottom: 2px;
+  }
+
+  .empty-state__actions {
+    display: flex;
+    gap: 8px;
+    flex-wrap: wrap;
+    justify-content: center;
+    margin-top: 4px;
+  }
+
+  .empty-state small {
+    color: var(--text-muted);
+    max-width: 50ch;
+  }
+
+  :global(.field input),
+  :global(.field select),
+  :global(.field textarea) {
+    width: 100%;
+    padding: 10px 12px;
+    border-radius: 12px;
+    border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    color: var(--text);
+    font: inherit;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, background 0.15s ease;
+  }
+
+  :global(.field input:focus),
+  :global(.field select:focus),
+  :global(.field textarea:focus) {
+    outline: none;
+    border-color: color-mix(in srgb, #ff3d00 28%, var(--border));
+    box-shadow: 0 0 0 3px color-mix(in srgb, #ff3d00 10%, transparent);
+    background: color-mix(in srgb, var(--surface) 96%, transparent);
+  }
+
+  @media (max-width: 1320px) {
+    .utility-panel__body--grid4 {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .utility-panel__body--grid6 {
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+    }
+
+    .tools-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .history-layout {
+      grid-template-columns: 1fr;
+    }
+
+    .channel-editor {
+      grid-template-columns: 1fr 1fr;
+    }
+
+    .selection-dock__panel {
+      grid-template-columns: 1fr 1fr;
+    }
+  }
+
+  @media (max-width: 980px) {
+    .channel-shell__topbar {
+      grid-template-columns: 1fr;
+    }
+
+    .topbar-controls {
+      justify-content: flex-start;
+    }
+
+    .channel-row {
+      grid-template-columns: 1fr;
+      align-items: stretch;
+      gap: 10px;
+    }
+
+    .channel-row__leading {
+      justify-content: flex-start;
+    }
+
+    .channel-row__actions {
+      justify-content: flex-start;
+    }
+
+    .channel-row.is-editing .channel-row__leading {
+      align-items: center;
+    }
+
+    .channel-editor {
+      grid-template-columns: 1fr;
+    }
+
+    .compare-stats {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .diff-tabs {
+      grid-template-columns: 1fr;
+    }
+  }
+
+  @media (max-width: 700px) {
+    .channel-shell {
+      padding: 10px;
+      border-radius: 16px;
+    }
+
+    .channels-header__stats {
+      width: 100%;
+      justify-content: flex-start;
+    }
+
+    .topbar-controls {
+      width: 100%;
+    }
+
+    .pill-btn {
+      flex: 1 1 calc(50% - 4px);
+      justify-content: center;
+    }
+
+    .top-actions-menu {
+      flex: 1 1 calc(50% - 4px);
+    }
+
+    .top-actions-menu > summary {
+      width: 100%;
+      justify-content: center;
+      display: flex;
+    }
+
+    .top-actions-menu__panel {
+      right: 0;
+      left: 0;
+      width: auto;
+    }
+
+    .utility-panel__body--grid4,
+    .utility-panel__body--grid6,
+    .tools-grid,
+    .selection-dock__panel {
+      grid-template-columns: 1fr;
+    }
+
+    .history-inline-actions {
+      width: 100%;
+      justify-content: flex-start;
+    }
+
+    .list-shell__header-actions,
+    .pagination-strip__actions {
+      width: 100%;
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+
+    .channel-meta__line3 {
+      flex-direction: column;
+      gap: 2px;
+    }
+
+    .row-menu__panel {
+      left: 0;
+      right: auto;
+    }
+
+    .active-view-bar {
+      align-items: stretch;
+    }
+
+    .active-view-bar .mini-ghost {
+      width: 100%;
+    }
+
+    .empty-state__actions {
+      width: 100%;
+    }
+
+  .empty-state__actions :global(a),
+  .empty-state__actions :global(button) {
+      flex: 1 1 calc(50% - 4px);
+      justify-content: center;
+    }
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .utility-panel,
+    .channel-row,
+    .pill-btn,
+    .mini-ghost,
+    .tool-tile {
+      animation: none !important;
+      transition: none !important;
+      transform: none !important;
+    }
+  }
+</style>
