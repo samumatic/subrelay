@@ -2,6 +2,7 @@
   import { authClient } from '$lib/auth-client';
   import { goto } from '$app/navigation';
   import { page } from '$app/stores';
+  import { normalizeAppRedirect } from '$lib/safe-redirect';
   import {
     getFailedPasswordPolicyRules,
     isPasswordPolicyError,
@@ -24,7 +25,9 @@
   let registerLoading = false;
   let showRegisterPasswordPolicy = false;
 
-  $: redirectTo = $page.url.searchParams.get('redirect') || '/';
+  $: redirectTo = normalizeAppRedirect($page.url.searchParams.get('redirect'), {
+    origin: $page.url.origin
+  });
   $: oidc = data?.oidc;
   $: registrationEnabled = Boolean(data?.registrationEnabled);
   $: emailPasswordDisabled = Boolean(data?.emailPasswordLoginDisabled);
@@ -220,9 +223,9 @@
       <input id="password" name="current-password" type="password" bind:value={password} autocomplete="current-password" />
     </div>
 
-    <label class="field" style="flex-direction: row; align-items: center; gap: 10px;">
+    <label class="auth-checkbox-row">
       <input type="checkbox" bind:checked={rememberMe} />
-      Keep me signed in
+      <span>Keep me signed in</span>
     </label>
 
     <button type="submit" class="btn primary" disabled={loading}>

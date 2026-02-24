@@ -1,6 +1,7 @@
 <script>
   import { authClient } from '$lib/auth-client';
   import { goto } from '$app/navigation';
+  import { normalizeAppRedirect } from '$lib/safe-redirect';
   import {
     getFailedPasswordPolicyRules,
     isPasswordPolicyError,
@@ -17,7 +18,9 @@
   let loading = false;
   let showSetupPasswordPolicy = false;
 
-  const redirectTo = data?.redirectTo || '/';
+  const redirectTo = normalizeAppRedirect(data?.redirectTo, {
+    origin: typeof window !== 'undefined' ? window.location.origin : undefined
+  });
   $: setupPasswordRules = showSetupPasswordPolicy ? getFailedPasswordPolicyRules(password) : [];
 
   const handleSetup = async () => {
