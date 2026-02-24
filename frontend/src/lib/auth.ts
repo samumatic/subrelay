@@ -99,8 +99,11 @@ if (oidcProvider) {
 }
 
 const authSecret =
+  privateEnv.BETTER_AUTH_SECRET ||
   privateEnv.AUTH_SECRET ||
-  (building ? 'subrelay-build-secret-change-me' : undefined);
+  (building
+    ? 'BUILD_AUTH_FALLBACK_REDACTED'
+    : undefined);
 
 const authConfig = {
   appName: 'SubRelay',
