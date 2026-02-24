@@ -33,6 +33,8 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/", s.handleRoot)
 	mux.HandleFunc("/healthz", s.handleHealth)
 	mux.HandleFunc("/api/connectors", s.handleConnectors)
+	mux.HandleFunc("/api/sync/capabilities", s.handleSyncCapabilities)
+	mux.HandleFunc("/api/sync/subscriptions", s.handleSyncSubscriptions)
 	mux.HandleFunc("/api/sync/preview", s.handleSyncPreview)
 	mux.HandleFunc("/api/admin/settings", s.handleAdminSettings)
 	mux.HandleFunc("/api/admin/settings/", s.handleAdminSettings)
