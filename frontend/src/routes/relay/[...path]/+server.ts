@@ -1,13 +1,39 @@
 import type { RequestHandler } from './$types';
 import { env as privateEnv } from '$env/dynamic/private';
 import { getInternalAPIProxyHeaders } from '$lib/api-keys.server';
+import { isAdminUser } from '$lib/user-management.server';
 
 const defaultApiBase = 'http://127.0.0.1:8080';
+const relayReadOnlyAllowlist = new Set([
+  '/api/connectors',
+  '/api/imports/history',
+  '/api/sync/capabilities',
+  '/api/sync/preview'
+]);
 
 function buildUpstreamUrl(path: string, search: string) {
   const apiBase = (privateEnv.API_BASE_URL || defaultApiBase).replace(/\/+$/, '');
   const cleanPath = path.replace(/^\/+/, '');
   return `${apiBase}/${cleanPath}${search}`;
+}
+
+function normalizeRelayPath(path: string) {
+  const normalized = `/${(path || '').replace(/^\/+/, '')}`;
+  return normalized.replace(/\/+$/, '') || '/';
+}
+
+function isAllowedRelayRequest(method: string, path: string, isAdmin: boolean) {
+  const upperMethod = method.toUpperCase();
+  const isApiPath = path === '/api' || path.startsWith('/api/');
+
+  if (isAdmin) {
+    if (!isApiPath) return false;
+    return ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(upperMethod);
+  }
+
+  if (upperMethod === 'OPTIONS') return relayReadOnlyAllowlist.has(path);
+  if (upperMethod !== 'GET' && upperMethod !== 'HEAD') return false;
+  return relayReadOnlyAllowlist.has(path);
 }
 
 async function proxy(request: Request, path: string, search: string) {
@@ -66,7 +92,19 @@ const handler: RequestHandler = async ({ request, params, url, locals }) => {
   if (!locals.user?.id) {
     return Response.json({ error: 'unauthorized' }, { status: 401 });
   }
-  const path = params.path || '';
+  const path = normalizeRelayPath(params.path || '');
+  const isAdmin = await isAdminUser(locals.user.id).catch(() => false);
+  if (!isAllowedRelayRequest(request.method, path, isAdmin)) {
+    return Response.json(
+      {
+        error: 'forbidden',
+        message: isAdmin
+          ? 'This relay route only forwards backend API paths.'
+          : 'This relay route only allows a small set of read-only backend requests.'
+      },
+      { status: 403 }
+    );
+  }
   return proxy(request, path, url.search);
 };
 
