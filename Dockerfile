@@ -22,7 +22,7 @@ EXPOSE 8080
 ENV PORT=8080
 CMD ["./subrelay-api"]
 
-FROM oven/bun:1.3.9-alpine AS frontend-build
+FROM oven/bun:1.3.10-alpine AS frontend-build
 WORKDIR /app/frontend
 
 COPY frontend/package.json frontend/bun.lock ./
@@ -32,7 +32,7 @@ COPY frontend ./
 RUN bun run build \
   && find ./build -type f -name '*.map' -delete
 
-FROM oven/bun:1.3.9-alpine AS runtime
+FROM oven/bun:1.3.10-alpine AS runtime
 WORKDIR /app
 
 ARG VERSION=dev
