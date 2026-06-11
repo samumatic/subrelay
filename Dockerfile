@@ -9,7 +9,7 @@ COPY backend/internal ./internal
 
 RUN CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o /out/subrelay-api ./cmd/server
 
-FROM alpine:3.23 AS backend
+FROM alpine:3.24 AS backend
 WORKDIR /app
 
 RUN addgroup -S app && adduser -S -G app -u 10001 app
