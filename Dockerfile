@@ -1,4 +1,4 @@
-FROM golang:1.26-alpine AS backend-build
+FROM golang:1.27-alpine AS backend-build
 WORKDIR /src
 
 COPY backend/go.mod backend/go.sum ./
