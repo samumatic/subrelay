@@ -1,7 +1,52 @@
 <script>
+  import { env as publicEnv } from '$env/dynamic/public';
+  import { invalidateAll } from '$app/navigation';
+
   export let data;
-  const preview = data.preview ?? { hasHistory: false, additions: 0, updates: 0, removals: 0 };
-  const runs = data.runs ?? [];
+  $: preview = data.preview ?? { hasHistory: false, additions: 0, updates: 0, removals: 0 };
+  $: runs = data.runs ?? [];
+  $: tubeshelf = data.tubeshelf ?? { enabled: false, endpoint: '' };
+  $: scheduler = data.scheduler ?? null;
+
+  const apiBase = publicEnv.PUBLIC_API_BASE_URL || '/relay';
+
+  let syncRunning = false;
+  let syncStatus = 'idle';
+  let syncMessage = '';
+
+  $: tubeshelfReady = tubeshelf.enabled && tubeshelf.endpoint.trim().length > 0;
+
+  const startSync = async () => {
+    if (!tubeshelfReady) {
+      syncStatus = 'error';
+      syncMessage = 'Enable TubeShelf with an endpoint in Connectors first - that\'s the only source SubRelay can sync without asking you for a token each time.';
+      return;
+    }
+
+    syncRunning = true;
+    syncStatus = 'idle';
+    syncMessage = '';
+
+    try {
+      const res = await fetch(`${apiBase}/api/connectors/tubeshelf/pull`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ endpoint: tubeshelf.endpoint, replace: false })
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(payload?.message || payload?.error || 'Sync failed.');
+      }
+      syncStatus = 'success';
+      syncMessage = `Pulled ${payload.remoteCount} subscriptions from TubeShelf. Canonical list now has ${payload.finalCount}.`;
+      await invalidateAll();
+    } catch (error) {
+      syncStatus = 'error';
+      syncMessage = error?.message || 'Sync failed.';
+    } finally {
+      syncRunning = false;
+    }
+  };
 
   const formatAsOf = (iso) => {
     if (!iso) return '';
@@ -35,10 +80,24 @@
     <p>Trigger and monitor synchronization sessions.</p>
   </div>
   <div class="section-actions">
-    <button class="btn primary">Start sync</button>
-    <button class="btn ghost">Schedule</button>
+    <button class="btn primary" on:click={startSync} disabled={syncRunning}>
+      {syncRunning ? 'Syncing…' : 'Start sync'}
+    </button>
+    <a class="btn ghost" href="/settings">Schedule</a>
   </div>
 </div>
+
+{#if syncMessage}
+  <div class={`notice ${syncStatus === 'success' ? 'notice--success' : ''}`}>{syncMessage}</div>
+{/if}
+
+{#if scheduler?.enabled && scheduler.intervalMinutes}
+  <p class="helper">
+    Automatic TubeShelf sync runs every {scheduler.intervalMinutes}m for {scheduler.scheduledUserCount}
+    configured user{scheduler.scheduledUserCount === 1 ? '' : 's'}. Change the interval in
+    <a href="/settings">Settings</a>.
+  </p>
+{/if}
 
 <div class="grid-2">
   <div class="card">

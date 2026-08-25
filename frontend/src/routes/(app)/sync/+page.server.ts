@@ -1,4 +1,9 @@
 import { fetchBackendJSON } from '$lib/admin-settings.server';
+import { getUserConnectorSettings } from '$lib/user-connectors.server';
+import {
+  applyAvailabilityToUserConnectors,
+  loadIntegrationAvailability
+} from '$lib/integration-availability.server';
 
 type SubscriptionVersionSummary = {
   id: number;
@@ -6,7 +11,16 @@ type SubscriptionVersionSummary = {
   subscriptionCount: number;
 };
 
-export const load = async ({ fetch }) => {
+type TubeShelfSchedulerStatus = {
+  enabled: boolean;
+  scheduledUserCount: number;
+  intervalMinutes: number;
+  lastSyncAt?: string;
+  lastSyncStatus?: string;
+  nextSyncAt?: string;
+};
+
+export const load = async ({ fetch, locals }) => {
   let res: Response | null = null;
   try {
     res = await fetch('/relay/api/sync/preview');
@@ -29,5 +43,21 @@ export const load = async ({ fetch }) => {
     };
   });
 
-  return { preview, runs };
+  const availability = await loadIntegrationAvailability();
+  const userConnectors = locals.user?.id
+    ? await getUserConnectorSettings(locals.user.id)
+        .then((settings) => applyAvailabilityToUserConnectors(settings, availability))
+        .catch(() => null)
+    : null;
+
+  const scheduler = await fetchBackendJSON<TubeShelfSchedulerStatus>(
+    '/api/connectors/tubeshelf/status'
+  );
+
+  return {
+    preview,
+    runs,
+    tubeshelf: userConnectors?.tubeshelf ?? { enabled: false, endpoint: '' },
+    scheduler
+  };
 };

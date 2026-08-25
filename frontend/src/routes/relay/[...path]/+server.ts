@@ -11,6 +11,19 @@ const relayReadOnlyAllowlist = new Set([
   '/api/sync/preview'
 ]);
 
+// Connector pull/push act on the single shared canonical subscription list
+// using data the caller supplies in the request body (endpoint/instance/
+// token) - the same self-service action the Connectors page already
+// exposes a button for to every signed-in user, not just admins. Without
+// this, those buttons (and any other non-admin caller) silently got a 403
+// from the relay before ever reaching the backend's own per-route auth.
+const relayUserWriteAllowlist = new Set([
+  '/api/connectors/invidious/pull',
+  '/api/connectors/invidious/push',
+  '/api/connectors/tubeshelf/pull',
+  '/api/connectors/tubeshelf/push'
+]);
+
 function buildUpstreamUrl(path: string, search: string) {
   const apiBase = (privateEnv.API_BASE_URL || defaultApiBase).replace(/\/+$/, '');
   const cleanPath = path.replace(/^\/+/, '');
@@ -31,9 +44,16 @@ function isAllowedRelayRequest(method: string, path: string, isAdmin: boolean) {
     return ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'].includes(upperMethod);
   }
 
-  if (upperMethod === 'OPTIONS') return relayReadOnlyAllowlist.has(path);
-  if (upperMethod !== 'GET' && upperMethod !== 'HEAD') return false;
-  return relayReadOnlyAllowlist.has(path);
+  if (upperMethod === 'OPTIONS') {
+    return relayReadOnlyAllowlist.has(path) || relayUserWriteAllowlist.has(path);
+  }
+  if (upperMethod === 'GET' || upperMethod === 'HEAD') {
+    return relayReadOnlyAllowlist.has(path);
+  }
+  if (upperMethod === 'POST') {
+    return relayUserWriteAllowlist.has(path);
+  }
+  return false;
 }
 
 async function proxy(request: Request, path: string, search: string) {
