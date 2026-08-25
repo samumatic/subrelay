@@ -1,3 +1,11 @@
+import { fetchBackendJSON } from '$lib/admin-settings.server';
+
+type SubscriptionVersionSummary = {
+  id: number;
+  createdAt: string;
+  subscriptionCount: number;
+};
+
 export const load = async ({ fetch }) => {
   let res: Response | null = null;
   try {
@@ -9,5 +17,17 @@ export const load = async ({ fetch }) => {
     ? await res.json()
     : { hasHistory: false, additions: 0, updates: 0, removals: 0, unchanged: 0, totalCount: 0 };
 
-  return { preview };
+  const historyPayload = await fetchBackendJSON<{ versions: SubscriptionVersionSummary[] }>(
+    '/api/subscriptions/history'
+  );
+  const versions = historyPayload?.versions ?? [];
+  const runs = versions.slice(0, 10).map((version, index) => {
+    const older = versions[index + 1];
+    return {
+      ...version,
+      delta: older ? version.subscriptionCount - older.subscriptionCount : null
+    };
+  });
+
+  return { preview, runs };
 };
