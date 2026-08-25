@@ -5,7 +5,9 @@ export const load = async ({ fetch }) => {
   } catch {
     res = null;
   }
-  const preview = res?.ok ? await res.json() : { additions: 0, updates: 0, removals: 0 };
+  const preview = res?.ok
+    ? await res.json()
+    : { hasHistory: false, additions: 0, updates: 0, removals: 0, unchanged: 0, totalCount: 0 };
 
   return { preview };
 };

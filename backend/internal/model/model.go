@@ -29,12 +29,6 @@ type SubscriptionVersion struct {
 	Subscriptions []Subscription `json:"subscriptions"`
 }
 
-type SyncPreview struct {
-	Additions int `json:"additions"`
-	Updates   int `json:"updates"`
-	Removals  int `json:"removals"`
-}
-
 type AppSettings struct {
 	BaseURL                   string `json:"baseUrl"`
 	Timezone                  string `json:"timezone"`

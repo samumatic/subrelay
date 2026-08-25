@@ -141,11 +141,6 @@ func (s *Server) handleConnectors(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleSyncPreview(w http.ResponseWriter, _ *http.Request) {
-	preview := model.SyncPreview{Additions: 0, Updates: 0, Removals: 0}
-	writeJSON(w, http.StatusOK, preview)
-}
-
 func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)

@@ -2,9 +2,20 @@
   export let data;
 
   const connectors = data.connectors ?? [];
-  const preview = data.preview ?? { additions: 0, updates: 0, removals: 0 };
+  const preview = data.preview ?? { hasHistory: false, additions: 0, updates: 0, removals: 0 };
 
   const plannedCount = connectors.filter((item) => item.status === 'planned').length;
+
+  const formatAsOf = (iso) => {
+    if (!iso) return '';
+    const diffMs = Date.now() - new Date(iso).getTime();
+    const minutes = Math.round(diffMs / 60000);
+    if (minutes < 1) return 'moments ago';
+    if (minutes < 60) return `${minutes}m ago`;
+    const hours = Math.round(minutes / 60);
+    if (hours < 24) return `${hours}h ago`;
+    return `${Math.round(hours / 24)}d ago`;
+  };
 </script>
 
 <div class="section-header">
@@ -40,23 +51,29 @@
   <div class="card">
     <div class="section-header">
       <div>
-        <h2>Sync Preview</h2>
-        <p>Projected changes based on the latest connector scans.</p>
+        <h2>Last Sync Change</h2>
+        <p>
+          {#if preview.hasHistory && preview.asOf}
+            What the most recent sync changed, {formatAsOf(preview.asOf)}.
+          {:else}
+            No subscription changes recorded yet.
+          {/if}
+        </p>
       </div>
-      <span class="badge">Pending</span>
+      <span class="badge">{preview.hasHistory ? 'Recorded' : 'None yet'}</span>
     </div>
     <div class="grid-3">
       <div class="stat">
         <span>Additions</span>
-        <strong>{preview.additions}</strong>
+        <strong>{preview.additions ?? 0}</strong>
       </div>
       <div class="stat">
         <span>Updates</span>
-        <strong>{preview.updates}</strong>
+        <strong>{preview.updates ?? 0}</strong>
       </div>
       <div class="stat">
         <span>Removals</span>
-        <strong>{preview.removals}</strong>
+        <strong>{preview.removals ?? 0}</strong>
       </div>
     </div>
   </div>
