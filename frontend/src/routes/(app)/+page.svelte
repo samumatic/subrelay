@@ -6,6 +6,35 @@
 
   const plannedCount = connectors.filter((item) => item.status === 'planned').length;
 
+  const configureHref = (connector) =>
+    connector.id === 'youtube' || connector.id === 'freetube' ? '/imports' : '/connectors';
+
+  const tubeshelf = data.tubeshelf ?? { enabled: false, endpoint: '' };
+  const tubeshelfConfigured = tubeshelf.enabled && (tubeshelf.endpoint || '').trim().length > 0;
+  const totalSubscriptions = preview.totalCount ?? 0;
+
+  const relayNotes = [
+    totalSubscriptions === 0 && {
+      title: 'Add your first channels',
+      detail: 'Import an export or add channels manually to start syncing.',
+      href: '/imports',
+      badge: 'Required'
+    },
+    data.tubeshelfAvailable &&
+      !tubeshelfConfigured && {
+        title: 'Configure TubeShelf',
+        detail: 'Enable it and set your endpoint to unlock automatic sync.',
+        href: '/connectors',
+        badge: 'Optional'
+      },
+    !data.hasActiveApiKey && {
+      title: 'Generate an API key',
+      detail: 'Needed for external apps to sync with SubRelay.',
+      href: '/settings',
+      badge: 'Optional'
+    }
+  ].filter(Boolean);
+
   const formatAsOf = (iso) => {
     if (!iso) return '';
     const diffMs = Date.now() - new Date(iso).getTime();
@@ -82,31 +111,29 @@
     <div class="section-header">
       <div>
         <h2>Relay Notes</h2>
-        <p>Track critical tasks before the first live sync.</p>
+        <p>Setup tasks based on your account's current state.</p>
       </div>
     </div>
     <div class="list">
-      <div class="list-item">
-        <div class="list-item__meta">
-          <strong>Connect TubeShelf</strong>
-          <small>Map shelf tags into canonical categories.</small>
+      {#if relayNotes.length === 0}
+        <div class="list-item">
+          <div class="list-item__meta">
+            <strong>You're all set.</strong>
+            <small>No pending setup tasks right now.</small>
+          </div>
+          <span class="badge success">Done</span>
         </div>
-        <span class="badge secondary">Required</span>
-      </div>
-      <div class="list-item">
-        <div class="list-item__meta">
-          <strong>Import YouTube OPML</strong>
-          <small>Prime the relay with official exports.</small>
-        </div>
-        <span class="badge">Queued</span>
-      </div>
-      <div class="list-item">
-        <div class="list-item__meta">
-          <strong>Define conflict policy</strong>
-          <small>Choose how conflicting lists resolve.</small>
-        </div>
-        <span class="badge success">Open</span>
-      </div>
+      {:else}
+        {#each relayNotes as note}
+          <a class="list-item list-item--link" href={note.href}>
+            <div class="list-item__meta">
+              <strong>{note.title}</strong>
+              <small>{note.detail}</small>
+            </div>
+            <span class={`badge ${note.badge === 'Required' ? 'secondary' : ''}`}>{note.badge}</span>
+          </a>
+        {/each}
+      {/if}
     </div>
   </div>
 </div>
@@ -140,7 +167,7 @@
           <div>
             <span class="badge secondary">{connector.status}</span>
           </div>
-          <button class="btn ghost">Configure</button>
+          <a class="btn ghost" href={configureHref(connector)}>Configure</a>
         </div>
       {/each}
     {/if}
