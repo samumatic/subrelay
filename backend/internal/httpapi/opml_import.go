@@ -22,15 +22,17 @@ import (
 const maxOPMLUploadSize = 20 << 20
 
 type opmlImportResult struct {
-	Status            string            `json:"status"`
-	ImportID          string            `json:"importId"`
-	FileName          string            `json:"fileName"`
-	Size              int64             `json:"size"`
-	Received          time.Time         `json:"received"`
-	StoredFiles       []string          `json:"storedFiles,omitempty"`
-	SubscriptionCount int               `json:"subscriptionCount"`
-	Diff              *subscriptionDiff `json:"diff,omitempty"`
-	Warnings          []string          `json:"warnings,omitempty"`
+	Status            string               `json:"status"`
+	Applied           bool                 `json:"applied"`
+	ImportID          string               `json:"importId"`
+	FileName          string               `json:"fileName"`
+	Size              int64                `json:"size"`
+	Received          time.Time            `json:"received"`
+	StoredFiles       []string             `json:"storedFiles,omitempty"`
+	SubscriptionCount int                  `json:"subscriptionCount"`
+	Diff              *subscriptionDiff    `json:"diff,omitempty"`
+	Warnings          []string             `json:"warnings,omitempty"`
+	Subscriptions     []model.Subscription `json:"subscriptions,omitempty"`
 }
 
 type opmlDocument struct {
@@ -78,7 +80,7 @@ func (s *Server) handleOPMLImport(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	result, err := importOPML(r.Context(), s.store, s.dataDir, header.Filename, header.Size, file)
+	result, err := importOPML(r.Context(), s.store, s.dataDir, header.Filename, header.Size, file, settings.AutoMergeImports)
 	if err != nil {
 		status := http.StatusInternalServerError
 		var clientErr clientError
@@ -92,7 +94,7 @@ func (s *Server) handleOPMLImport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-func importOPML(ctx context.Context, store store.Store, dataDir, fileName string, size int64, file io.Reader) (opmlImportResult, error) {
+func importOPML(ctx context.Context, store store.Store, dataDir, fileName string, size int64, file io.Reader, applyImmediately bool) (opmlImportResult, error) {
 	if fileName == "" {
 		fileName = "youtube-subscriptions.opml"
 	}
@@ -145,12 +147,22 @@ func importOPML(ctx context.Context, store store.Store, dataDir, fileName string
 	}
 
 	diff := computeSubscriptionDiff(existing, nextSubs)
-	if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
-		return opmlImportResult{}, fmt.Errorf("failed to store subscriptions")
+	applied := false
+	if applyImmediately {
+		if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
+			return opmlImportResult{}, fmt.Errorf("failed to store subscriptions")
+		}
+		applied = true
+	}
+
+	status := "preview"
+	if applied {
+		status = "imported"
 	}
 
 	result := opmlImportResult{
-		Status:            "imported",
+		Status:            status,
+		Applied:           applied,
 		ImportID:          importID,
 		FileName:          fileName,
 		Size:              written,
@@ -158,6 +170,9 @@ func importOPML(ctx context.Context, store store.Store, dataDir, fileName string
 		StoredFiles:       []string{"source.opml"},
 		SubscriptionCount: len(importedSubs),
 		Diff:              &diff,
+	}
+	if !applied {
+		result.Subscriptions = importedSubs
 	}
 	if size > 0 {
 		result.Size = size
@@ -172,7 +187,7 @@ func importOPML(ctx context.Context, store store.Store, dataDir, fileName string
 	summary := map[string]any{
 		"id":                importID,
 		"source":            "opml",
-		"status":            "imported",
+		"status":            result.Status,
 		"fileName":          result.FileName,
 		"size":              result.Size,
 		"receivedAt":        result.Received,

@@ -11,17 +11,26 @@ const relayReadOnlyAllowlist = new Set([
   '/api/sync/preview'
 ]);
 
-// Connector pull/push act on the single shared canonical subscription list
-// using data the caller supplies in the request body (endpoint/instance/
-// token) - the same self-service action the Connectors page already
-// exposes a button for to every signed-in user, not just admins. Without
-// this, those buttons (and any other non-admin caller) silently got a 403
-// from the relay before ever reaching the backend's own per-route auth.
+// These all act on the single shared canonical subscription list using data
+// the caller supplies in the request body (endpoint/instance/token/file) -
+// the same self-service actions the Connectors and Imports pages already
+// expose buttons for to every signed-in user, not just admins. Without this,
+// those buttons (and any other non-admin caller) silently got a 403 from the
+// relay before ever reaching the backend's own per-route auth.
+//
+// Deliberately excluded: /api/subscriptions/* (direct edit/delete/restore).
+// Restore in particular can wholesale replace the canonical list with an old
+// snapshot - meaningfully more consequential than "pull" or "import", which
+// can only add - so that stays admin-only.
 const relayUserWriteAllowlist = new Set([
   '/api/connectors/invidious/pull',
   '/api/connectors/invidious/push',
   '/api/connectors/tubeshelf/pull',
-  '/api/connectors/tubeshelf/push'
+  '/api/connectors/tubeshelf/push',
+  '/api/imports/auto',
+  '/api/imports/newpipe',
+  '/api/imports/opml',
+  '/api/sync/subscriptions'
 ]);
 
 function buildUpstreamUrl(path: string, search: string) {

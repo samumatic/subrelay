@@ -308,6 +308,18 @@ curl -s -X POST "$SUBRELAY_URL/api/imports/auto" \
   -F "file=@subscriptions.json" | jq
 ```
 
+### Auto-merge imports setting
+
+By default (`autoMergeImports` off in admin Settings), a file import is held for review instead of being applied immediately:
+
+- `status: "preview"`, `applied: false`
+- `diff` shows what the import *would* change
+- `subscriptions` carries the parsed channels back to you
+
+Apply a held import by POSTing its `subscriptions` array to `POST /api/sync/subscriptions` (default merge mode) - the same endpoint used for JSON sync.
+
+If the admin has `autoMergeImports` on, imports apply immediately as before: `status: "imported"`, `applied: true`, and `subscriptions` is omitted.
+
 ### Supported applications / file formats
 
 - YouTube / Google Takeout: `.opml`, `.xml`

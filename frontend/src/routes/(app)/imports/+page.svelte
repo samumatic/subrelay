@@ -225,15 +225,53 @@
 
       uploadResult = payload;
       uploadStatus = 'success';
-      uploadMessage = `Imported ${payload.subscriptionCount ?? 0} subscriptions from ${formatSource(
-        payload.detectedSource || payload.source
-      )}.`;
+      if (payload.applied === false) {
+        uploadMessage = `Parsed ${payload.subscriptionCount ?? 0} subscriptions from ${formatSource(
+          payload.detectedSource || payload.source
+        )} - held for review because auto-merge imports is off. Apply it below, or in Settings turn auto-merge on to skip this step.`;
+      } else {
+        uploadMessage = `Imported ${payload.subscriptionCount ?? 0} subscriptions from ${formatSource(
+          payload.detectedSource || payload.source
+        )}.`;
+      }
       await loadHistory();
     } catch (error) {
       uploadStatus = 'error';
       uploadMessage = error?.message || 'Failed to import file.';
     } finally {
       uploading = false;
+    }
+  };
+
+  let applying = false;
+
+  const applyPendingImport = async () => {
+    if (!uploadResult?.subscriptions?.length) return;
+
+    applying = true;
+    try {
+      const res = await fetch(`${apiBase}/api/sync/subscriptions`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          source: uploadResult.detectedSource || uploadResult.source,
+          subscriptions: uploadResult.subscriptions
+        })
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(payload?.error || `Apply failed with ${res.status}`);
+      }
+
+      uploadStatus = 'success';
+      uploadMessage = `Applied. Canonical list now has ${payload.resultCount ?? '?'} subscriptions.`;
+      uploadResult = { ...uploadResult, applied: true, subscriptions: undefined };
+      await loadHistory();
+    } catch (error) {
+      uploadStatus = 'error';
+      uploadMessage = error?.message || 'Failed to apply import.';
+    } finally {
+      applying = false;
     }
   };
 
@@ -436,7 +474,16 @@
             {uploadResult.fileName || selectedFile?.name}
           </p>
         </div>
-        <span class="badge success">{uploadResult.subscriptionCount ?? 0} channels</span>
+        <div class="result-card__actions">
+          <span class={`badge ${uploadResult.applied === false ? 'secondary' : 'success'}`}>
+            {uploadResult.subscriptionCount ?? 0} channels
+          </span>
+          {#if uploadResult.applied === false}
+            <button type="button" class="btn primary" on:click={applyPendingImport} disabled={applying}>
+              {applying ? 'Applying…' : 'Apply this import'}
+            </button>
+          {/if}
+        </div>
       </div>
 
       {#if uploadResult?.diff?.summary}
@@ -803,6 +850,14 @@
   .result-card__header p {
     margin: 0.35rem 0 0;
     opacity: 0.85;
+  }
+
+  .result-card__actions {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    justify-content: flex-end;
   }
 
   .summary-grid {

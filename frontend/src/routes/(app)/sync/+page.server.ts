@@ -1,4 +1,4 @@
-import { fetchBackendJSON } from '$lib/admin-settings.server';
+import { fetchAdminSettings, fetchBackendJSON } from '$lib/admin-settings.server';
 import { getUserConnectorSettings } from '$lib/user-connectors.server';
 import {
   applyAvailabilityToUserConnectors,
@@ -54,10 +54,13 @@ export const load = async ({ fetch, locals }) => {
     '/api/connectors/tubeshelf/status'
   );
 
+  const adminSettings = await fetchAdminSettings();
+
   return {
     preview,
     runs,
     tubeshelf: userConnectors?.tubeshelf ?? { enabled: false, endpoint: '' },
-    scheduler
+    scheduler,
+    autoMergeImports: adminSettings?.autoMergeImports ?? false
   };
 };

@@ -23,18 +23,20 @@ import (
 const maxAutoImportUploadSize = 10 << 20
 
 type autoImportResult struct {
-	Status            string            `json:"status"`
-	ImportID          string            `json:"importId"`
-	FileName          string            `json:"fileName"`
-	Size              int64             `json:"size"`
-	Received          time.Time         `json:"received"`
-	StoredFiles       []string          `json:"storedFiles,omitempty"`
-	SubscriptionCount int               `json:"subscriptionCount"`
-	TableCounts       map[string]int    `json:"tableCounts,omitempty"`
-	Diff              *subscriptionDiff `json:"diff,omitempty"`
-	Warnings          []string          `json:"warnings,omitempty"`
-	DetectedSource    string            `json:"detectedSource,omitempty"`
-	DetectedFormat    string            `json:"detectedFormat,omitempty"`
+	Status            string               `json:"status"`
+	Applied           bool                 `json:"applied"`
+	ImportID          string               `json:"importId"`
+	FileName          string               `json:"fileName"`
+	Size              int64                `json:"size"`
+	Received          time.Time            `json:"received"`
+	StoredFiles       []string             `json:"storedFiles,omitempty"`
+	SubscriptionCount int                  `json:"subscriptionCount"`
+	TableCounts       map[string]int       `json:"tableCounts,omitempty"`
+	Diff              *subscriptionDiff    `json:"diff,omitempty"`
+	Warnings          []string             `json:"warnings,omitempty"`
+	DetectedSource    string               `json:"detectedSource,omitempty"`
+	DetectedFormat    string               `json:"detectedFormat,omitempty"`
+	Subscriptions     []model.Subscription `json:"subscriptions,omitempty"`
 }
 
 type autoImportDetection struct {
@@ -103,7 +105,7 @@ func (s *Server) handleAutoImport(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "opml import is disabled by admin"})
 			return
 		}
-		result, err := importOPML(r.Context(), s.store, s.dataDir, header.Filename, header.Size, reader)
+		result, err := importOPML(r.Context(), s.store, s.dataDir, header.Filename, header.Size, reader, settings.AutoMergeImports)
 		if err != nil {
 			writeClientError(err)
 			return
@@ -115,7 +117,7 @@ func (s *Server) handleAutoImport(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "app backup imports are disabled by admin"})
 			return
 		}
-		result, err := importNewPipe(r.Context(), s.store, s.dataDir, header.Filename, header.Size, reader)
+		result, err := importNewPipe(r.Context(), s.store, s.dataDir, header.Filename, header.Size, reader, settings.AutoMergeImports)
 		if err != nil {
 			writeClientError(err)
 			return
@@ -147,7 +149,7 @@ func (s *Server) handleAutoImport(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "opml import is disabled by admin"})
 			return
 		}
-		result, err := importOPML(r.Context(), s.store, s.dataDir, header.Filename, header.Size, bytes.NewReader(payload))
+		result, err := importOPML(r.Context(), s.store, s.dataDir, header.Filename, header.Size, bytes.NewReader(payload), settings.AutoMergeImports)
 		if err != nil {
 			writeClientError(err)
 			return
@@ -159,7 +161,7 @@ func (s *Server) handleAutoImport(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "app backup imports are disabled by admin"})
 			return
 		}
-		result, err := importNewPipe(r.Context(), s.store, s.dataDir, header.Filename, header.Size, bytes.NewReader(payload))
+		result, err := importNewPipe(r.Context(), s.store, s.dataDir, header.Filename, header.Size, bytes.NewReader(payload), settings.AutoMergeImports)
 		if err != nil {
 			writeClientError(err)
 			return
@@ -176,7 +178,7 @@ func (s *Server) handleAutoImport(w http.ResponseWriter, r *http.Request) {
 			writeClientError(err)
 			return
 		}
-		result, err := importAutoParsedSubscriptions(r.Context(), s.store, s.dataDir, header.Filename, header.Size, payload, parsed)
+		result, err := importAutoParsedSubscriptions(r.Context(), s.store, s.dataDir, header.Filename, header.Size, payload, parsed, settings.AutoMergeImports)
 		if err != nil {
 			writeClientError(err)
 			return
@@ -283,7 +285,7 @@ func parseAutoPayloadSubscriptions(payload []byte, fileName string, detection au
 	}
 }
 
-func importAutoParsedSubscriptions(ctx context.Context, store store.Store, dataDir, fileName string, size int64, payload []byte, parsed autoParsedImport) (autoImportResult, error) {
+func importAutoParsedSubscriptions(ctx context.Context, store store.Store, dataDir, fileName string, size int64, payload []byte, parsed autoParsedImport, applyImmediately bool) (autoImportResult, error) {
 	if strings.TrimSpace(fileName) == "" {
 		fileName = "import"
 	}
@@ -322,12 +324,22 @@ func importAutoParsedSubscriptions(ctx context.Context, store store.Store, dataD
 	}
 	diff := computeSubscriptionDiff(existing, nextSubs)
 
-	if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
-		return autoImportResult{}, fmt.Errorf("failed to store subscriptions")
+	applied := false
+	if applyImmediately {
+		if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
+			return autoImportResult{}, fmt.Errorf("failed to store subscriptions")
+		}
+		applied = true
+	}
+
+	status := "preview"
+	if applied {
+		status = "imported"
 	}
 
 	result := autoImportResult{
-		Status:            "imported",
+		Status:            status,
+		Applied:           applied,
 		ImportID:          importID,
 		FileName:          fileName,
 		Size:              int64(len(payload)),
@@ -341,6 +353,9 @@ func importAutoParsedSubscriptions(ctx context.Context, store store.Store, dataD
 	if size > 0 {
 		result.Size = size
 	}
+	if !applied {
+		result.Subscriptions = parsed.Subscriptions
+	}
 
 	if err := writeJSONFile(filepath.Join(importDir, "subscriptions.json"), parsed.Subscriptions); err != nil {
 		warnings = append(warnings, "failed to write subscriptions.json")
@@ -352,7 +367,7 @@ func importAutoParsedSubscriptions(ctx context.Context, store store.Store, dataD
 		"id":                importID,
 		"source":            parsed.Source,
 		"format":            parsed.Format,
-		"status":            "imported",
+		"status":            result.Status,
 		"fileName":          fileName,
 		"size":              result.Size,
 		"receivedAt":        result.Received,
@@ -375,6 +390,7 @@ func importAutoParsedSubscriptions(ctx context.Context, store store.Store, dataD
 func mapAutoFromOPML(result opmlImportResult) autoImportResult {
 	return autoImportResult{
 		Status:            result.Status,
+		Applied:           result.Applied,
 		ImportID:          result.ImportID,
 		FileName:          result.FileName,
 		Size:              result.Size,
@@ -385,6 +401,7 @@ func mapAutoFromOPML(result opmlImportResult) autoImportResult {
 		Warnings:          result.Warnings,
 		DetectedSource:    "opml",
 		DetectedFormat:    "opml",
+		Subscriptions:     result.Subscriptions,
 	}
 }
 
@@ -397,6 +414,7 @@ func mapAutoFromNewPipe(result newPipeImportResult, detectedFormat string) autoI
 	}
 	return autoImportResult{
 		Status:            result.Status,
+		Applied:           result.Applied,
 		ImportID:          result.ImportID,
 		FileName:          result.FileName,
 		Size:              result.Size,
@@ -408,6 +426,7 @@ func mapAutoFromNewPipe(result newPipeImportResult, detectedFormat string) autoI
 		Warnings:          result.Warnings,
 		DetectedSource:    "newpipe",
 		DetectedFormat:    detectedFormat,
+		Subscriptions:     result.Subscriptions,
 	}
 }
 

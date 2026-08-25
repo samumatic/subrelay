@@ -7,6 +7,7 @@
   $: runs = data.runs ?? [];
   $: tubeshelf = data.tubeshelf ?? { enabled: false, endpoint: '' };
   $: scheduler = data.scheduler ?? null;
+  $: autoMergeImports = data.autoMergeImports ?? false;
 
   const apiBase = publicEnv.PUBLIC_API_BASE_URL || '/relay';
 
@@ -132,23 +133,32 @@
   <div class="card">
     <span>Policies</span>
     <h3>Conflict resolution</h3>
-    <p>Choose how SubRelay resolves conflicting subscriptions.</p>
+    <p>How SubRelay currently handles conflicting subscriptions.</p>
     <div class="list">
       <div class="list-item">
         <div class="list-item__meta">
           <strong>Merge strategy</strong>
-          <small>Prefer canonical list, preserve new sources.</small>
+          <small>Additive merge: keeps existing channels, adds new ones, never removes on its own.</small>
         </div>
-        <span class="badge success">Default</span>
+        <span class="badge success">Always on</span>
       </div>
       <div class="list-item">
         <div class="list-item__meta">
-          <strong>Audit every change</strong>
-          <small>Review adds/removes before pushing.</small>
+          <strong>Auto-merge imports</strong>
+          <small>
+            {#if autoMergeImports}
+              File imports (Imports page, API) apply immediately.
+            {:else}
+              File imports are held for review - you'll see the diff and choose to apply it.
+            {/if}
+          </small>
         </div>
-        <span class="badge secondary">Optional</span>
+        <span class={`badge ${autoMergeImports ? 'success' : 'secondary'}`}>
+          {autoMergeImports ? 'On' : 'Off'}
+        </span>
       </div>
     </div>
+    <p class="helper">Change this in <a href="/settings">Settings</a>.</p>
   </div>
 </div>
 

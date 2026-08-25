@@ -34,16 +34,18 @@ const (
 )
 
 type newPipeImportResult struct {
-	Status            string            `json:"status"`
-	ImportID          string            `json:"importId"`
-	FileName          string            `json:"fileName"`
-	Size              int64             `json:"size"`
-	Received          time.Time         `json:"received"`
-	StoredFiles       []string          `json:"storedFiles,omitempty"`
-	SubscriptionCount int               `json:"subscriptionCount"`
-	TableCounts       map[string]int    `json:"tableCounts,omitempty"`
-	Diff              *subscriptionDiff `json:"diff,omitempty"`
-	Warnings          []string          `json:"warnings,omitempty"`
+	Status            string               `json:"status"`
+	Applied           bool                 `json:"applied"`
+	ImportID          string               `json:"importId"`
+	FileName          string               `json:"fileName"`
+	Size              int64                `json:"size"`
+	Received          time.Time            `json:"received"`
+	StoredFiles       []string             `json:"storedFiles,omitempty"`
+	SubscriptionCount int                  `json:"subscriptionCount"`
+	TableCounts       map[string]int       `json:"tableCounts,omitempty"`
+	Diff              *subscriptionDiff    `json:"diff,omitempty"`
+	Warnings          []string             `json:"warnings,omitempty"`
+	Subscriptions     []model.Subscription `json:"subscriptions,omitempty"`
 }
 
 type subscriptionDiff struct {
@@ -105,7 +107,7 @@ func (s *Server) handleNewPipeImport(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
-	result, err := importNewPipe(r.Context(), s.store, s.dataDir, header.Filename, header.Size, file)
+	result, err := importNewPipe(r.Context(), s.store, s.dataDir, header.Filename, header.Size, file, settings.AutoMergeImports)
 	if err != nil {
 		status := http.StatusInternalServerError
 		var clientErr clientError
@@ -119,7 +121,7 @@ func (s *Server) handleNewPipeImport(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, result)
 }
 
-func importNewPipe(ctx context.Context, store store.Store, dataDir, fileName string, size int64, file io.Reader) (newPipeImportResult, error) {
+func importNewPipe(ctx context.Context, store store.Store, dataDir, fileName string, size int64, file io.Reader, applyImmediately bool) (newPipeImportResult, error) {
 	if fileName == "" {
 		fileName = "newpipe-export"
 	}
@@ -218,8 +220,13 @@ func importNewPipe(ctx context.Context, store store.Store, dataDir, fileName str
 		result.SubscriptionCount = len(importedSubs)
 		result.TableCounts = tableCounts
 
-		if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
-			return newPipeImportResult{}, fmt.Errorf("failed to store subscriptions")
+		if applyImmediately {
+			if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
+				return newPipeImportResult{}, fmt.Errorf("failed to store subscriptions")
+			}
+			result.Applied = true
+		} else {
+			result.Subscriptions = importedSubs
 		}
 		if err := writeJSONFile(filepath.Join(importDir, "subscriptions.json"), importedSubs); err != nil {
 			warnings = append(warnings, "failed to write subscriptions.json")
@@ -232,9 +239,16 @@ func importNewPipe(ctx context.Context, store store.Store, dataDir, fileName str
 		result.Warnings = warnings
 	}
 
+	if len(importedSubs) == 0 || applyImmediately {
+		result.Status = "imported"
+	} else {
+		result.Status = "preview"
+	}
+
 	summary := map[string]any{
 		"id":                importID,
 		"source":            "newpipe",
+		"status":            result.Status,
 		"fileName":          result.FileName,
 		"size":              result.Size,
 		"receivedAt":        result.Received,
@@ -248,7 +262,6 @@ func importNewPipe(ctx context.Context, store store.Store, dataDir, fileName str
 		result.Warnings = append(result.Warnings, "failed to write import.json")
 	}
 
-	result.Status = "imported"
 	return result, nil
 }
 
