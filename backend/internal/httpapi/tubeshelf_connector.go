@@ -23,7 +23,13 @@ type tubeShelfSyncRequest struct {
 }
 
 type tubeShelfStatusResponse struct {
-	Enabled bool `json:"enabled"`
+	Enabled            bool       `json:"enabled"`
+	ScheduledUserCount int        `json:"scheduledUserCount"`
+	IntervalMinutes    int        `json:"intervalMinutes"`
+	LastSyncAt         *time.Time `json:"lastSyncAt,omitempty"`
+	LastSyncStatus     string     `json:"lastSyncStatus,omitempty"`
+	LastSyncError      string     `json:"lastSyncError,omitempty"`
+	NextSyncAt         *time.Time `json:"nextSyncAt,omitempty"`
 }
 
 type tubeShelfPullResponse struct {
@@ -78,9 +84,29 @@ func (s *Server) handleTubeShelfStatus(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusOK, tubeShelfStatusResponse{
-		Enabled: settings.EnableTubeShelfSync,
-	})
+	endpoints, err := s.auth.listEnabledTubeShelfEndpoints(r.Context())
+	if err != nil {
+		endpoints = nil
+	}
+
+	status := s.getSyncRunStatus(schedulerJobTubeShelf)
+	response := tubeShelfStatusResponse{
+		Enabled:            settings.EnableTubeShelfSync,
+		ScheduledUserCount: len(endpoints),
+		IntervalMinutes:    settings.SyncIntervalMinutes,
+	}
+	if !status.LastRunAt.IsZero() {
+		lastRunAt := status.LastRunAt
+		response.LastSyncAt = &lastRunAt
+		response.LastSyncStatus = status.LastStatus
+		response.LastSyncError = status.LastError
+		if settings.EnableTubeShelfSync && len(endpoints) > 0 {
+			nextRunAt := lastRunAt.Add(schedulerInterval(settings))
+			response.NextSyncAt = &nextRunAt
+		}
+	}
+
+	writeJSON(w, http.StatusOK, response)
 }
 
 func (s *Server) handleTubeShelfPull(w http.ResponseWriter, r *http.Request) {
@@ -111,24 +137,35 @@ func (s *Server) handleTubeShelfPull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	remoteResult, err := fetchTubeShelfSubscriptions(r.Context(), endpoint)
+	response, err := s.pullTubeShelf(r.Context(), endpoint, payload.Replace)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
 	}
 
-	existing, err := s.store.ListSubscriptions(r.Context())
+	writeJSON(w, http.StatusOK, response)
+}
+
+// pullTubeShelf fetches the given TubeShelf endpoint and merges it into the
+// canonical subscription list. It backs both the interactive pull handler and
+// the background scheduler, so behavior (additive merge unless replace is
+// requested) stays identical between a manual click and an automatic run.
+func (s *Server) pullTubeShelf(ctx context.Context, endpoint string, replace bool) (tubeShelfPullResponse, error) {
+	remoteResult, err := fetchTubeShelfSubscriptions(ctx, endpoint)
 	if err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load local subscriptions"})
-		return
+		return tubeShelfPullResponse{}, err
 	}
 
-	next, skippedLocalChanges := mergeTubeShelfSubscriptions(existing, remoteResult.Subscriptions, payload.Replace)
+	existing, err := s.store.ListSubscriptions(ctx)
+	if err != nil {
+		return tubeShelfPullResponse{}, fmt.Errorf("failed to load local subscriptions: %w", err)
+	}
+
+	next, skippedLocalChanges := mergeTubeShelfSubscriptions(existing, remoteResult.Subscriptions, replace)
 	diff := computeSubscriptionDiff(existing, next)
 
-	if err := s.store.SaveSubscriptions(r.Context(), next); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save subscriptions"})
-		return
+	if err := s.store.SaveSubscriptions(ctx, next); err != nil {
+		return tubeShelfPullResponse{}, fmt.Errorf("failed to save subscriptions: %w", err)
 	}
 
 	response := tubeShelfPullResponse{
@@ -148,13 +185,13 @@ func (s *Server) handleTubeShelfPull(w http.ResponseWriter, r *http.Request) {
 		}
 		response.Sample = next[:limit]
 	}
-	if !payload.Replace && skippedLocalChanges > 0 {
+	if !replace && skippedLocalChanges > 0 {
 		response.Warnings = append(response.Warnings,
 			fmt.Sprintf("kept %d local subscription titles/source values unchanged while merging", skippedLocalChanges),
 		)
 	}
 
-	writeJSON(w, http.StatusOK, response)
+	return response, nil
 }
 
 func (s *Server) handleTubeShelfPush(w http.ResponseWriter, r *http.Request) {

@@ -37,7 +37,7 @@ Send the key in either header:
 Example:
 
 ```bash
-export SUBRELAY_URL='http://localhost:8080'
+export SUBRELAY_URL='http://localhost:5173'
 export SUBRELAY_API_KEY='srk_...'
 
 curl -s "$SUBRELAY_URL/api/sync/capabilities" \
@@ -46,6 +46,7 @@ curl -s "$SUBRELAY_URL/api/sync/capabilities" \
 
 Notes:
 
+- Use the same host/port your browser uses to reach the web app (`5173` in the default `compose.yml` quickstart). The frontend forwards `/api/sync/*` and `/api/imports/*` straight through to the backend and does not require a signed-in session for these paths — only a valid API key. If you run the Go backend directly (e.g. local development on its own port), you can also call it there instead.
 - CORS is permissive (`*`), but auth is still required.
 - The SubRelay web app uses an internal proxy auth header for signed-in users; external integrations should use user API keys only.
 

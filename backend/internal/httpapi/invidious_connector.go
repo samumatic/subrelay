@@ -23,9 +23,9 @@ type invidiousSyncRequest struct {
 }
 
 type invidiousStatusResponse struct {
-	Enabled    bool   `json:"enabled"`
-	Configured bool   `json:"configured"`
-	Instance   string `json:"instance,omitempty"`
+	Enabled   bool   `json:"enabled"`
+	Scheduled bool   `json:"scheduled"`
+	Reason    string `json:"reason,omitempty"`
 }
 
 type invidiousPullResponse struct {
@@ -75,8 +75,9 @@ func (s *Server) handleInvidiousStatus(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, invidiousStatusResponse{
-		Enabled:    settings.EnableInvidiousSync,
-		Configured: false,
+		Enabled:   settings.EnableInvidiousSync,
+		Scheduled: false,
+		Reason:    "Invidious requires a personal auth token that SubRelay does not store; pull or push manually from Connectors.",
 	})
 }
 

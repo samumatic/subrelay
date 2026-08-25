@@ -130,7 +130,7 @@
   $: providerId = normalizeProviderId(settings.oidcProviderId);
   $: callbackBase = settings.baseUrl || (browser ? window.location.origin : '');
   $: callbackUrl = callbackBase
-    ? `${callbackBase.replace(/\/$/, '')}/api/auth/oauth2/callback/${providerId}`
+    ? `${callbackBase.replace(/\/$/, '')}/api/auth/callback/${providerId}`
     : '';
   $: oidcReady =
     settings.oidcEnabled &&
@@ -541,9 +541,9 @@
     message = '';
     status = 'idle';
 
-    const { error } = await authClient.oauth2.link(
+    const { error } = await authClient.linkSocial(
       {
-        providerId,
+        provider: providerId,
         callbackURL: '/settings?linked=1'
       },
       {

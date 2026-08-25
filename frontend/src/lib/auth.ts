@@ -1,5 +1,6 @@
 import { APIError, betterAuth } from 'better-auth';
-import { getMigrations } from 'better-auth/db';
+import { createLocalAccountIssuer, createOAuthAccountIssuer } from 'better-auth/db';
+import { getMigrations } from 'better-auth/db/migration';
 import { genericOAuth } from 'better-auth/plugins';
 import { sveltekitCookies } from 'better-auth/svelte-kit';
 import { createHash } from 'node:crypto';
@@ -9,6 +10,7 @@ import { building } from '$app/environment';
 import { getRequestEvent } from '$app/server';
 import { env as privateEnv } from '$env/dynamic/private';
 import { buildOidcProviderConfig } from '$lib/admin-settings.server';
+import { getAuthDb } from '$lib/auth-db.server';
 
 const dataDir = privateEnv.SUBRELAY_DATA_DIR || 'data';
 const database = await createDatabase(join(dataDir, 'subrelay.sqlite'));
@@ -147,12 +149,40 @@ const authConfig = {
   plugins
 };
 
+async function backfillAccountIssuer() {
+  try {
+    const db = await getAuthDb();
+    const columns = db.all('PRAGMA table_info(account)') as Array<{ name: string }>;
+    if (columns.length === 0 || columns.some((column) => column.name === 'issuer')) {
+      return;
+    }
+
+    db.run('ALTER TABLE account ADD COLUMN issuer text');
+
+    const accounts = db.all('SELECT id, providerId FROM account WHERE issuer IS NULL') as Array<{
+      id: string;
+      providerId: string;
+    }>;
+
+    for (const account of accounts) {
+      const issuer =
+        account.providerId === 'credential'
+          ? createLocalAccountIssuer(account.providerId)
+          : createOAuthAccountIssuer(account.providerId);
+      db.run('UPDATE account SET issuer = ? WHERE id = ?', [issuer, account.id]);
+    }
+  } catch (error) {
+    console.error('[SubRelay] Failed to backfill account.issuer column:', error);
+  }
+}
+
 let migrationsPromise: Promise<void> | null = null;
 
 async function ensureMigrations() {
   if (!migrationsPromise) {
     migrationsPromise = (async () => {
       try {
+        await backfillAccountIssuer();
         const { toBeCreated, toBeAdded, runMigrations } = await getMigrations(authConfig);
         if (toBeCreated.length === 0 && toBeAdded.length === 0) {
           return;

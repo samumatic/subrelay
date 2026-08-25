@@ -138,9 +138,9 @@
     error = '';
     oauthLoading = true;
 
-    const { error: oauthError } = await authClient.signIn.oauth2(
+    const { error: oauthError } = await authClient.signIn.social(
       {
-        providerId: oidc.providerId,
+        provider: oidc.providerId,
         callbackURL: redirectTo,
         scopes: oidc.scopes?.length ? oidc.scopes : undefined
       },

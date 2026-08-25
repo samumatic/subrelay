@@ -11,6 +11,6 @@
     "dev:backend": "SUBRELAY_DATA_DIR=data go -C backend run ./cmd/server"
   },
   "devDependencies": {
-    "concurrently": "^9.0.0"
+    "concurrently": "^9.2.4"
   }
 }

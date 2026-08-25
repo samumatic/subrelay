@@ -53,6 +53,10 @@ func main() {
 	shutdown := make(chan os.Signal, 1)
 	signal.Notify(shutdown, syscall.SIGINT, syscall.SIGTERM)
 
+	schedulerCtx, stopScheduler := context.WithCancel(context.Background())
+	defer stopScheduler()
+	go apiServer.RunScheduler(schedulerCtx)
+
 	go func() {
 		log.Printf("subrelay api listening on :%s", port)
 		if err := server.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -61,6 +65,8 @@ func main() {
 	}()
 
 	<-shutdown
+	stopScheduler()
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 

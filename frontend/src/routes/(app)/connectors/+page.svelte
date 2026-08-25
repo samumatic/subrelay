@@ -89,6 +89,35 @@
       ? 'Configured'
       : 'Unconfigured';
 
+  $: tubeshelfScheduler = data?.tubeshelfScheduler || null;
+  $: invidiousScheduler = data?.invidiousScheduler || null;
+
+  const formatRelativeTime = (iso) => {
+    if (!iso) return '';
+    const diffMs = new Date(iso).getTime() - Date.now();
+    const minutes = Math.round(diffMs / 60000);
+    if (Math.abs(minutes) < 1) return 'moments';
+    const abs = Math.abs(minutes);
+    const unit = abs < 60 ? `${abs}m` : `${Math.round(abs / 60)}h`;
+    return minutes < 0 ? `${unit} ago` : `in ${unit}`;
+  };
+
+  $: tubeshelfAutoSyncHint = (() => {
+    if (!tubeshelfScheduler?.enabled) return '';
+    if (tubeshelfScheduler.scheduledUserCount === 0) {
+      return 'Automatic sync is on, but no user has enabled + configured TubeShelf yet.';
+    }
+    if (!tubeshelfScheduler.lastSyncAt) {
+      return `Automatic sync every ${tubeshelfScheduler.intervalMinutes}m — first run pending.`;
+    }
+    const last = `Last auto sync ${formatRelativeTime(tubeshelfScheduler.lastSyncAt)}`;
+    const status = tubeshelfScheduler.lastSyncStatus === 'error' ? ' (failed)' : '';
+    const next = tubeshelfScheduler.nextSyncAt
+      ? `, next ${formatRelativeTime(tubeshelfScheduler.nextSyncAt)}`
+      : '';
+    return `${last}${status}${next}`;
+  })();
+
   const setNotice = (status, message) => {
     noticeStatus = status;
     noticeMessage = message;
@@ -455,7 +484,7 @@
       <div class="list-item">
         <div class="list-item__meta">
           <strong>Invidious</strong>
-          <small>API sync</small>
+          <small>API sync — manual only (auth token is never stored)</small>
         </div>
         <div class="section-actions">
           <span class="pill">{invidiousStatus}</span>
@@ -473,7 +502,7 @@
       <div class="list-item">
         <div class="list-item__meta">
           <strong>TubeShelf</strong>
-          <small>Endpoint sync</small>
+          <small>Endpoint sync{tubeshelfAutoSyncHint ? ` — ${tubeshelfAutoSyncHint}` : ''}</small>
         </div>
         <div class="section-actions">
           <span class="pill">{tubeshelfStatus}</span>
@@ -533,6 +562,10 @@
       {#if !availability.invidious}
         <div class="notice">This integration is disabled globally by an administrator.</div>
       {:else}
+        <div class="notice">
+          {invidiousScheduler?.reason ||
+            'SubRelay never stores your Invidious auth token, so this only runs when you click Pull or Push below.'}
+        </div>
         <div class="form-grid">
           <label class="toggle">
             <div>
@@ -597,6 +630,13 @@
       {#if !availability.tubeshelf}
         <div class="notice">This integration is disabled globally by an administrator.</div>
       {:else}
+        <div class="notice">
+          Once enabled with an endpoint below, SubRelay pulls automatically on the
+          administrator's configured sync interval{tubeshelfScheduler?.intervalMinutes
+            ? ` (every ${tubeshelfScheduler.intervalMinutes}m)`
+            : ''} — no need to click Pull yourself.
+          {#if tubeshelfAutoSyncHint}<br />{tubeshelfAutoSyncHint}{/if}
+        </div>
         <div class="form-grid">
           <label class="toggle">
             <div>

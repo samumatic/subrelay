@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"path/filepath"
+	"sync"
 	"time"
 
 	"github.com/samumatic/subrelay/backend/internal/model"
@@ -15,6 +16,9 @@ type Server struct {
 	store   store.Store
 	dataDir string
 	auth    *apiAuthenticator
+
+	schedulerMu     sync.Mutex
+	schedulerStatus map[string]syncRunStatus
 }
 
 type Config struct {
@@ -33,7 +37,7 @@ func NewServer(store store.Store, cfg Config) (*Server, error) {
 		return nil, fmt.Errorf("failed to initialize api auth: %w", err)
 	}
 
-	return &Server{store: store, dataDir: dataDir, auth: auth}, nil
+	return &Server{store: store, dataDir: dataDir, auth: auth, schedulerStatus: make(map[string]syncRunStatus)}, nil
 }
 
 func (s *Server) Routes() http.Handler {
@@ -97,6 +101,17 @@ func (s *Server) handleConnectors(w http.ResponseWriter, r *http.Request) {
 		newPipeStatus = "disabled"
 	}
 
+	// FreeTube has no network API to pull/push against - it's a desktop app
+	// with a local subscription store - so, like NewPipe, its only sync path
+	// is a file upload through /api/imports/auto. That's been fully
+	// implemented since looksLikeFreeTubeJSONItem was added (same handler,
+	// same settings.EnableCompanionUploads gate); this just stopped
+	// hardcoding "planned" for it.
+	freeTubeStatus := "available"
+	if !settings.EnableCompanionUploads {
+		freeTubeStatus = "disabled"
+	}
+
 	invidiousStatus := "available"
 	if !settings.EnableInvidiousSync {
 		invidiousStatus = "disabled"
@@ -113,7 +128,7 @@ func (s *Server) handleConnectors(w http.ResponseWriter, r *http.Request) {
 	}
 
 	connectors := []model.Connector{
-		{ID: "freetube", Name: "FreeTube", Category: "frontend", Capabilities: []string{"import", "export"}, Status: "planned"},
+		{ID: "freetube", Name: "FreeTube", Category: "frontend", Capabilities: []string{"import", "export"}, Status: freeTubeStatus},
 		{ID: "invidious", Name: "Invidious", Category: "frontend", Capabilities: []string{"pull", "push"}, Status: invidiousStatus},
 		{ID: "newpipe", Name: "NewPipe", Category: "frontend", Capabilities: []string{"import", "export"}, Status: newPipeStatus},
 		{ID: "tubeshelf", Name: "TubeShelf", Category: "frontend", Capabilities: []string{"import", "export"}, Status: tubeShelfStatus},

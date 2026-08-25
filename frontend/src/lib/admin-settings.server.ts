@@ -42,6 +42,29 @@ function getApiBaseURL() {
   return raw.replace(/\/$/, '');
 }
 
+export async function fetchBackendJSON<T>(path: string): Promise<T | null> {
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), SETTINGS_TIMEOUT_MS);
+  try {
+    const res = await fetch(`${getApiBaseURL()}${path}`, {
+      method: 'GET',
+      headers: {
+        Accept: 'application/json',
+        ...getInternalAPIProxyHeaders()
+      },
+      signal: controller.signal
+    });
+    if (!res.ok) {
+      return null;
+    }
+    return (await res.json()) as T;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export async function fetchAdminSettings(): Promise<AdminSettings | null> {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), SETTINGS_TIMEOUT_MS);
