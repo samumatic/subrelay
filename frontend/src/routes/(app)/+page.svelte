@@ -1,5 +1,29 @@
 <script>
+  import { onMount } from 'svelte';
+  import { browser } from '$app/environment';
+
   export let data;
+
+  const WELCOME_DISMISS_KEY = 'subrelay-welcome-dismissed';
+  let showWelcome = false;
+
+  onMount(() => {
+    try {
+      showWelcome = localStorage.getItem(WELCOME_DISMISS_KEY) !== '1';
+    } catch {
+      showWelcome = true;
+    }
+  });
+
+  const dismissWelcome = () => {
+    showWelcome = false;
+    if (!browser) return;
+    try {
+      localStorage.setItem(WELCOME_DISMISS_KEY, '1');
+    } catch {
+      // Private browsing or storage disabled - dismissal just won't persist.
+    }
+  };
 
   const connectors = data.connectors ?? [];
   const preview = data.preview ?? { hasHistory: false, additions: 0, updates: 0, removals: 0 };
@@ -35,6 +59,29 @@
     }
   ].filter(Boolean);
 
+  const displayName = data.user?.name?.trim() || data.user?.email || 'there';
+
+  const gettingStartedSteps = [
+    {
+      title: 'Import your subscriptions',
+      detail: 'Upload a YouTube, FreeTube, NewPipe, or Invidious export.',
+      href: '/imports',
+      done: totalSubscriptions > 0
+    },
+    {
+      title: 'Connect a sync source',
+      detail: 'Enable TubeShelf or Invidious to keep pulling automatically.',
+      href: '/connectors',
+      done: tubeshelfConfigured
+    },
+    {
+      title: 'Generate an API key',
+      detail: 'Let other apps read and write your subscriptions.',
+      href: '/settings',
+      done: data.hasActiveApiKey ?? false
+    }
+  ];
+
   const formatAsOf = (iso) => {
     if (!iso) return '';
     const diffMs = Date.now() - new Date(iso).getTime();
@@ -46,6 +93,36 @@
     return `${Math.round(hours / 24)}d ago`;
   };
 </script>
+
+{#if showWelcome}
+  <div class="card welcome-card">
+    <button
+      type="button"
+      class="welcome-card__dismiss"
+      aria-label="Dismiss welcome message"
+      on:click={dismissWelcome}
+    >
+      &times;
+    </button>
+    <span class="badge secondary">Welcome</span>
+    <h2>Hi {displayName}, welcome to SubRelay</h2>
+    <p class="helper">
+      SubRelay keeps your YouTube subscriptions in sync across FreeTube, NewPipe, Invidious,
+      TubeShelf, and more &mdash; one canonical list, synced everywhere. Here's how to get started.
+    </p>
+    <div class="welcome-steps">
+      {#each gettingStartedSteps as step, index}
+        <a class="welcome-step" class:is-done={step.done} href={step.href}>
+          <span class="welcome-step__index">{step.done ? '✓' : index + 1}</span>
+          <span class="welcome-step__body">
+            <strong>{step.title}</strong>
+            <small>{step.detail}</small>
+          </span>
+        </a>
+      {/each}
+    </div>
+  </div>
+{/if}
 
 <div class="section-header">
   <div>
@@ -173,3 +250,78 @@
     {/if}
   </div>
 </div>
+
+<style>
+  .welcome-card {
+    position: relative;
+    gap: 16px;
+  }
+
+  .welcome-card__dismiss {
+    position: absolute;
+    top: 16px;
+    right: 16px;
+    width: 28px;
+    height: 28px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    background: var(--surface-2);
+    color: var(--text);
+    font-size: 1rem;
+    line-height: 1;
+    cursor: pointer;
+  }
+
+  .welcome-card__dismiss:hover {
+    background: var(--surface-3);
+  }
+
+  .welcome-steps {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 12px;
+  }
+
+  .welcome-step {
+    display: flex;
+    align-items: flex-start;
+    gap: 12px;
+    padding: 14px 16px;
+    border-radius: 16px;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+  }
+
+  .welcome-step__index {
+    flex-shrink: 0;
+    width: 26px;
+    height: 26px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 999px;
+    background: var(--surface-3);
+    font-size: 0.85rem;
+    font-weight: 600;
+  }
+
+  .welcome-step.is-done .welcome-step__index {
+    background: var(--accent-3);
+    color: var(--surface);
+  }
+
+  .welcome-step__body {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  @media (max-width: 860px) {
+    .welcome-steps {
+      grid-template-columns: 1fr;
+    }
+  }
+</style>
