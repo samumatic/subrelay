@@ -8,8 +8,33 @@ import (
 	"net/netip"
 	"net/url"
 	"strings"
+	"sync/atomic"
 	"time"
 )
+
+// OutboundStrictEnv names the environment variable that restores public-only
+// connector targets.
+const OutboundStrictEnv = "SUBRELAY_OUTBOUND_STRICT"
+
+// SubRelay is homelab-first: TubeShelf/Invidious usually live on the same LAN,
+// Docker network, or tailnet. So by default connector requests may reach
+// loopback, private (RFC1918 / IPv6 ULA), and CGNAT (100.64.0.0/10, e.g.
+// Tailscale) addresses. Strict mode blocks all of those again, for instances
+// exposed to untrusted users - any signed-in user can point a connector at a
+// URL, so without it they can make SubRelay request services on its network.
+//
+// Link-local (incl. the 169.254.169.254 cloud metadata endpoint), multicast,
+// and unspecified addresses are blocked in both modes.
+var outboundStrictMode atomic.Bool
+
+// ConfigureOutboundPolicy is called once at startup.
+func ConfigureOutboundPolicy(strict bool) {
+	outboundStrictMode.Store(strict)
+}
+
+func OutboundStrictModeEnabled() bool {
+	return outboundStrictMode.Load()
+}
 
 func validateSafeOutboundURL(rawValue, fieldName string) error {
 	parsed, err := url.Parse(strings.TrimSpace(rawValue))
@@ -26,12 +51,12 @@ func validateSafeOutboundURL(rawValue, fieldName string) error {
 	}
 
 	if isBlockedOutboundHostname(host) {
-		return clientError{msg: fieldName + " must not target localhost or private networks"}
+		return blockedOutboundTargetError(fieldName)
 	}
 
 	if addr, err := netip.ParseAddr(host); err == nil {
 		if isBlockedOutboundAddr(addr) {
-			return clientError{msg: fieldName + " must not target localhost or private networks"}
+			return blockedOutboundTargetError(fieldName)
 		}
 		return nil
 	}
@@ -46,11 +71,18 @@ func validateSafeOutboundURL(rawValue, fieldName string) error {
 			continue
 		}
 		if isBlockedOutboundAddr(addr.Unmap()) {
-			return clientError{msg: fieldName + " must not target localhost or private networks"}
+			return blockedOutboundTargetError(fieldName)
 		}
 	}
 
 	return nil
+}
+
+func blockedOutboundTargetError(fieldName string) error {
+	if outboundStrictMode.Load() {
+		return clientError{msg: fieldName + " must not target localhost or private networks (" + OutboundStrictEnv + " is enabled)"}
+	}
+	return clientError{msg: fieldName + " must not target link-local, multicast, or unspecified addresses"}
 }
 
 func isBlockedOutboundHostname(host string) bool {
@@ -59,30 +91,60 @@ func isBlockedOutboundHostname(host string) bool {
 		return true
 	}
 	if lower == "localhost" || strings.HasSuffix(lower, ".localhost") {
-		return true
+		return outboundStrictMode.Load()
 	}
 	return false
 }
 
 func isBlockedOutboundAddr(addr netip.Addr) bool {
 	addr = addr.Unmap()
+	if isAlwaysBlockedOutboundAddr(addr) {
+		return true
+	}
+	if !outboundStrictMode.Load() {
+		return false
+	}
+	return isLocalNetworkOutboundAddr(addr)
+}
+
+// isAlwaysBlockedOutboundAddr covers addresses that are never a legitimate
+// connector target, whatever the mode.
+func isAlwaysBlockedOutboundAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
 	if !addr.IsValid() {
 		return true
 	}
-	if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() {
+	if addr.IsLinkLocalUnicast() || addr.IsLinkLocalMulticast() || addr.IsInterfaceLocalMulticast() {
 		return true
 	}
 	if addr.IsMulticast() || addr.IsUnspecified() {
 		return true
 	}
+	if addr.Is4() {
+		a4 := addr.As4()
+		switch {
+		case a4[0] == 169 && a4[1] == 254: // link-local incl. cloud metadata (defense in depth)
+			return true
+		case a4[0] == 0: // 0.0.0.0/8 "this network"
+			return true
+		}
+	}
+	return false
+}
 
-	// Block CGNAT / benchmarking / documentation / other non-public ranges.
+// isLocalNetworkOutboundAddr covers the non-public ranges that are allowed by
+// default and blocked in strict mode.
+func isLocalNetworkOutboundAddr(addr netip.Addr) bool {
+	addr = addr.Unmap()
+	if addr.IsLoopback() || addr.IsPrivate() {
+		return true
+	}
+
+	// CGNAT (incl. Tailscale) / benchmarking / documentation ranges.
 	if addr.Is4() {
 		a4 := addr.As4()
 		switch {
 		case a4[0] == 100 && a4[1] >= 64 && a4[1] <= 127: // 100.64.0.0/10
-			return true
-		case a4[0] == 169 && a4[1] == 254: // link-local (defense in depth)
 			return true
 		case a4[0] == 198 && (a4[1] == 18 || a4[1] == 19): // benchmarking
 			return true
@@ -110,6 +172,9 @@ func isBlockedOutboundAddr(addr netip.Addr) bool {
 
 func newSafeOutboundHTTPClient(timeout time.Duration) *http.Client {
 	transport := http.DefaultTransport.(*http.Transport).Clone()
+	// Connect straight to the target so the checks below see the real
+	// destination; an environment proxy would hide it.
+	transport.Proxy = nil
 	dialer := &net.Dialer{
 		Timeout:   10 * time.Second,
 		KeepAlive: 30 * time.Second,

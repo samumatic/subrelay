@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
@@ -29,6 +30,18 @@ func main() {
 	store, err := sqlitestore.New(dbPath)
 	if err != nil {
 		log.Fatalf("failed to initialize sqlite store: %v", err)
+	}
+
+	strictOutbound := false
+	switch strings.ToLower(strings.TrimSpace(os.Getenv(httpapi.OutboundStrictEnv))) {
+	case "1", "true", "yes", "on":
+		strictOutbound = true
+	}
+	httpapi.ConfigureOutboundPolicy(strictOutbound)
+	if strictOutbound {
+		log.Printf("outbound connector requests: public addresses only (%s)", httpapi.OutboundStrictEnv)
+	} else {
+		log.Printf("outbound connector requests: local network allowed (set %s=true to restrict to public addresses)", httpapi.OutboundStrictEnv)
 	}
 
 	internalAPISecret := os.Getenv("SUBRELAY_INTERNAL_API_SECRET")
