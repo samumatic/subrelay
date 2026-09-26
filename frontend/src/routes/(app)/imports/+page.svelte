@@ -33,12 +33,12 @@
     {
       name: 'NewPipe',
       formats: ['.zip', '.db', '.sqlite', '.json'],
-      notes: 'ZIP backup, SQLite DB, and JSON exports'
+      notes: 'ZIP backup (keeps channel groups), SQLite DB, and JSON exports'
     },
     {
       name: 'FreeTube',
-      formats: ['.json'],
-      notes: 'Current and older JSON key variants'
+      formats: ['.db', '.json'],
+      notes: 'Subscription/profile exports; profiles become groups'
     },
     {
       name: 'Invidious',
@@ -48,7 +48,7 @@
     {
       name: 'TubeShelf / compatible tools',
       formats: ['.json'],
-      notes: 'subscriptions/items/channels/data JSON shapes'
+      notes: 'Lists (become groups) and subscriptions/items/channels/data JSON'
     },
     {
       name: 'Generic channel lists',
@@ -338,6 +338,7 @@
     if (!lower) return '';
     if (lower.endsWith('.opml') || lower.endsWith('.xml')) return 'Likely OPML / XML';
     if (lower.endsWith('.zip')) return 'Likely NewPipe ZIP backup';
+    if (lower.endsWith('.db') && lower.includes('freetube')) return 'Likely FreeTube subscriptions/profiles export';
     if (lower.endsWith('.db') || lower.endsWith('.sqlite')) return 'Likely NewPipe SQLite backup';
     if (lower.endsWith('.json')) {
       if (lower.includes('newpipe')) return 'Likely NewPipe JSON export';

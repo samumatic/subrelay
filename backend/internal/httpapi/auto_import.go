@@ -215,6 +215,11 @@ func detectAutoImportByPayload(fileName string, payload []byte) (autoImportDetec
 		return autoImportDetection{Handler: "opml", Source: "opml", Format: "opml"}, nil
 	}
 	if trimmed[0] == '{' || trimmed[0] == '[' {
+		// FreeTube's native export is newline-delimited JSON (one profile
+		// per line), which a plain json.Unmarshal rejects.
+		if _, ok := parseFreeTubeProfiles(trimmed); ok {
+			return autoImportDetection{Handler: "json", Source: "freetube", Format: "json"}, nil
+		}
 		var raw any
 		if err := json.Unmarshal(trimmed, &raw); err != nil {
 			return autoImportDetection{}, clientError{msg: "invalid JSON export"}
@@ -434,6 +439,13 @@ func parseAutoJSONSubscriptions(payload []byte, sourceHint string) ([]model.Subs
 	sourceHint = strings.TrimSpace(strings.ToLower(sourceHint))
 	if sourceHint == "" {
 		sourceHint = "json"
+	}
+
+	if subs, source, ok := parseGroupedExport(payload); ok {
+		if len(subs) == 0 {
+			return nil, nil, source, clientError{msg: "no subscriptions found in JSON export"}
+		}
+		return subs, nil, source, nil
 	}
 
 	if sourceHint == "invidious" {
@@ -874,6 +886,7 @@ func autoJSONItemToSubscription(item any, sourceHint string, now time.Time) (mod
 			Title:     title,
 			ChannelID: channelID,
 			Source:    source,
+			Groups:    groupsFromJSONValue(value),
 			UpdatedAt: now,
 		}, "", true
 	default:

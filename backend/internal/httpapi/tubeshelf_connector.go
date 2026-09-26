@@ -162,6 +162,9 @@ func (s *Server) pullTubeShelf(ctx context.Context, endpoint string, replace boo
 	}
 
 	next, skippedLocalChanges := mergeTubeShelfSubscriptions(existing, remoteResult.Subscriptions, replace)
+	if replace {
+		next = carryOverGroups(existing, next)
+	}
 	diff := computeSubscriptionDiff(existing, next)
 
 	if err := s.store.SaveSubscriptions(ctx, next); err != nil {
@@ -354,6 +357,15 @@ func parseTubeShelfSubscriptions(payload []byte) ([]model.Subscription, []string
 		return nil, nil, fmt.Errorf("tubeshelf returned invalid JSON")
 	}
 
+	// TubeShelf's list-aware endpoint (/api/subscription-lists) keeps each
+	// list as a SubRelay channel group.
+	if subs, ok := parseTubeShelfListsPayload(raw); ok {
+		if len(subs) == 0 {
+			return nil, nil, fmt.Errorf("tubeshelf returned no subscriptions")
+		}
+		return subs, nil, nil
+	}
+
 	items := make([]any, 0)
 	switch value := raw.(type) {
 	case []any:
@@ -441,6 +453,7 @@ func tubeShelfItemToSubscription(item any, now time.Time) (model.Subscription, b
 			Title:     title,
 			ChannelID: channelID,
 			Source:    source,
+			Groups:    groupsFromJSONValue(value),
 			UpdatedAt: now,
 		}, true
 	default:
@@ -504,6 +517,12 @@ func mergeTubeShelfSubscriptions(existing, remote []model.Subscription, replace 
 			if strings.TrimSpace(local.Title) != strings.TrimSpace(remoteSub.Title) || local.Source != remoteSub.Source {
 				skippedLocalChanges++
 			}
+			// Local title/source win, but TubeShelf list membership is added.
+			if merged := unionGroups(local.Groups, remoteSub.Groups); !groupsEqual(local.Groups, merged) {
+				local.Groups = merged
+				local.UpdatedAt = time.Now().UTC()
+				next[idx] = local
+			}
 			continue
 		}
 
@@ -511,11 +530,13 @@ func mergeTubeShelfSubscriptions(existing, remote []model.Subscription, replace 
 		if source == "" {
 			source = "tubeshelf"
 		}
+		indexByKey[key] = len(next)
 		next = append(next, model.Subscription{
 			ID:        newSubscriptionID(),
 			Title:     remoteSub.Title,
 			ChannelID: remoteSub.ChannelID,
 			Source:    source,
+			Groups:    normalizeGroups(remoteSub.Groups),
 			UpdatedAt: time.Now().UTC(),
 		})
 	}
@@ -555,6 +576,7 @@ func mergeRemoteSnapshotForPush(local, remote []model.Subscription, prune bool) 
 			Title:     sub.Title,
 			ChannelID: sub.ChannelID,
 			Source:    sub.Source,
+			Groups:    sub.Groups,
 			UpdatedAt: time.Now().UTC(),
 		})
 	}
@@ -589,6 +611,7 @@ func normalizePushSubscriptions(subs []model.Subscription) []model.Subscription 
 			Title:     title,
 			ChannelID: channelID,
 			Source:    source,
+			Groups:    sub.Groups,
 			UpdatedAt: time.Now().UTC(),
 		})
 	}
@@ -602,6 +625,7 @@ func sendTubeShelfSubscriptions(ctx context.Context, endpoint string, subscripti
 			"channelId": sub.ChannelID,
 			"title":     sub.Title,
 			"source":    sub.Source,
+			"groups":    sub.Groups,
 			"updatedAt": sub.UpdatedAt,
 		})
 	}

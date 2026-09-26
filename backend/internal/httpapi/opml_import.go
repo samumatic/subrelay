@@ -217,8 +217,12 @@ func parseOPMLSubscriptions(payload []byte) ([]model.Subscription, []string, err
 	now := time.Now().UTC()
 	out := make([]model.Subscription, 0)
 
-	var walk func(items []opmlOutline)
-	walk = func(items []opmlOutline) {
+	// Folder outlines (no feed URL, but child outlines) become channel groups.
+	// YouTube's own export wraps everything in a single "YouTube
+	// Subscriptions" folder, so a lone top-level folder is treated as the
+	// document root rather than as a group.
+	var walk func(items []opmlOutline, group string)
+	walk = func(items []opmlOutline, group string) {
 		for _, item := range items {
 			rawURL := firstNonEmptyString(item.XMLURL, item.XMLURL2, item.HTMLURL, item.HTMLURL2)
 			channelID := normalizeImportChannelID(rawURL)
@@ -229,24 +233,39 @@ func parseOPMLSubscriptions(payload []byte) ([]model.Subscription, []string, err
 					title = channelID
 				}
 
-				out = append(out, model.Subscription{
+				sub := model.Subscription{
 					ID:        newSubscriptionID(),
 					Title:     title,
 					ChannelID: channelID,
 					Source:    "youtube-opml",
 					UpdatedAt: now,
-				})
-			} else if rawURL != "" || item.Text != "" || item.Title != "" {
+				}
+				if group != "" {
+					sub.Groups = []string{group}
+				}
+				out = append(out, sub)
+			} else if len(item.Outlines) == 0 && (rawURL != "" || item.Text != "" || item.Title != "") {
 				warnings = append(warnings, fmt.Sprintf("ignored unsupported outline: %s", firstNonEmptyString(item.Text, item.Title, rawURL)))
 			}
 
 			if len(item.Outlines) > 0 {
-				walk(item.Outlines)
+				childGroup := group
+				if rawURL == "" {
+					if name := normalizeGroupName(firstNonEmptyString(item.Text, item.Title)); name != "" {
+						childGroup = name
+					}
+				}
+				walk(item.Outlines, childGroup)
 			}
 		}
 	}
 
-	walk(doc.Body.Outlines)
+	root := doc.Body.Outlines
+	if len(root) == 1 && len(root[0].Outlines) > 0 &&
+		firstNonEmptyString(root[0].XMLURL, root[0].XMLURL2, root[0].HTMLURL, root[0].HTMLURL2) == "" {
+		root = root[0].Outlines
+	}
+	walk(root, "")
 	return out, warnings, nil
 }
 

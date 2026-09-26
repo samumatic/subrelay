@@ -55,7 +55,8 @@ func (s *Store) initSchema(ctx context.Context) error {
 			title TEXT NOT NULL,
 			channel_id TEXT NOT NULL UNIQUE,
 			source TEXT NOT NULL,
-			updated_at TEXT NOT NULL
+			updated_at TEXT NOT NULL,
+			groups_json TEXT NOT NULL DEFAULT '[]'
 		);`,
 		`CREATE TABLE IF NOT EXISTS subrelay_subscription_versions (
 			id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -110,6 +111,10 @@ func (s *Store) initSchema(ctx context.Context) error {
 		return fmt.Errorf("failed to migrate subrelay_settings: %w", err)
 	}
 
+	if _, err := s.db.ExecContext(ctx, `ALTER TABLE subrelay_subscriptions ADD COLUMN groups_json TEXT NOT NULL DEFAULT '[]'`); err != nil && !isDuplicateColumnErr(err) {
+		return fmt.Errorf("failed to migrate subrelay_subscriptions: %w", err)
+	}
+
 	if err := s.ensureInitialSubscriptionVersion(ctx); err != nil {
 		return err
 	}
@@ -120,7 +125,7 @@ func (s *Store) initSchema(ctx context.Context) error {
 func (s *Store) ListSubscriptions(ctx context.Context) ([]model.Subscription, error) {
 	rows, err := s.db.QueryContext(
 		ctx,
-		`SELECT id, title, channel_id, source, updated_at
+		`SELECT id, title, channel_id, source, updated_at, groups_json
 		 FROM subrelay_subscriptions
 		 ORDER BY updated_at DESC`,
 	)
@@ -133,8 +138,13 @@ func (s *Store) ListSubscriptions(ctx context.Context) ([]model.Subscription, er
 	for rows.Next() {
 		var sub model.Subscription
 		var updated string
-		if err := rows.Scan(&sub.ID, &sub.Title, &sub.ChannelID, &sub.Source, &updated); err != nil {
+		var groupsRaw string
+		if err := rows.Scan(&sub.ID, &sub.Title, &sub.ChannelID, &sub.Source, &updated, &groupsRaw); err != nil {
 			return nil, fmt.Errorf("failed to parse subscriptions: %w", err)
+		}
+		if groupsRaw != "" && groupsRaw != "[]" {
+			// A malformed value just reads as "no groups" rather than failing the whole list.
+			_ = json.Unmarshal([]byte(groupsRaw), &sub.Groups)
 		}
 
 		parsed, parseErr := time.Parse(time.RFC3339Nano, updated)
@@ -165,8 +175,8 @@ func (s *Store) SaveSubscriptions(ctx context.Context, subscriptions []model.Sub
 
 	stmt, err := tx.PrepareContext(
 		ctx,
-		`INSERT INTO subrelay_subscriptions (id, title, channel_id, source, updated_at)
-		 VALUES (?, ?, ?, ?, ?)`,
+		`INSERT INTO subrelay_subscriptions (id, title, channel_id, source, updated_at, groups_json)
+		 VALUES (?, ?, ?, ?, ?, ?)`,
 	)
 	if err != nil {
 		_ = tx.Rollback()
@@ -180,6 +190,16 @@ func (s *Store) SaveSubscriptions(ctx context.Context, subscriptions []model.Sub
 			updatedAt = time.Now().UTC()
 		}
 
+		groupsJSON := "[]"
+		if len(sub.Groups) > 0 {
+			encoded, err := json.Marshal(sub.Groups)
+			if err != nil {
+				_ = tx.Rollback()
+				return fmt.Errorf("failed to encode subscription groups: %w", err)
+			}
+			groupsJSON = string(encoded)
+		}
+
 		if _, err := stmt.ExecContext(
 			ctx,
 			sub.ID,
@@ -187,6 +207,7 @@ func (s *Store) SaveSubscriptions(ctx context.Context, subscriptions []model.Sub
 			sub.ChannelID,
 			sub.Source,
 			updatedAt.Format(time.RFC3339Nano),
+			groupsJSON,
 		); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("failed to save subscriptions: %w", err)

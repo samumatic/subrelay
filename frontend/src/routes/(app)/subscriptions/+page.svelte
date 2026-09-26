@@ -8,6 +8,7 @@
   const COMMON_SOURCES = ['manual', 'youtube', 'opml', 'newpipe', 'invidious', 'tubeshelf', 'import'];
   const PAGE_SIZES = [10, 25, 50, 100];
   const VIEW_PREFS_STORAGE_KEY = 'subrelay:channels-view-prefs';
+  const UNGROUPED = '__ungrouped__';
 
   let subscriptions = [];
   let versions = [];
@@ -24,6 +25,7 @@
 
   let search = '';
   let sourceFilter = 'all';
+  let groupFilter = 'all';
   let selectedOnly = false;
   let sortBy = 'updatedAt';
   let sortDir = 'desc';
@@ -34,17 +36,20 @@
   let addChannel = '';
   let addTitle = '';
   let addSource = 'manual';
+  let addGroups = '';
   let adding = false;
 
   let editId = null;
   let editTitle = '';
   let editChannel = '';
   let editSource = 'manual';
+  let editGroups = '';
   let savingId = null;
   let deletingId = null;
 
   let selectedIds = new Set();
   let bulkSource = 'manual';
+  let bulkGroup = '';
   let bulkBusy = false;
 
   let brokenAvatars = {};
@@ -53,6 +58,8 @@
   let filtersPanelOpen = false;
   let toolsPanelOpen = false;
   let historyPanelOpen = false;
+  let groupsPanelOpen = false;
+  let groupBusy = '';
   let bulkPanelOpen = false;
   let searchInputEl;
   let topActionsMenuEl;
@@ -77,6 +84,17 @@
   };
 
   const normalizeSource = (value) => (value || '').trim() || 'manual';
+
+  // Groups are entered as a comma-separated list; the backend normalizes
+  // whitespace and dedupes case-insensitively.
+  const parseGroupInput = (value) =>
+    (value || '')
+      .split(',')
+      .map((item) => item.trim())
+      .filter(Boolean);
+
+  const hasGroup = (sub, name) =>
+    (sub?.groups || []).some((group) => group.toLowerCase() === (name || '').toLowerCase());
 
   const setSuccess = (text) => {
     message = text;
@@ -165,6 +183,7 @@
         body: JSON.stringify({
           channelId,
           title: (addTitle || '').trim() || channelId,
+          groups: parseGroupInput(addGroups),
           source: normalizeSource(addSource)
         })
       });
@@ -175,6 +194,7 @@
       addChannel = '';
       addTitle = '';
       addSource = 'manual';
+      addGroups = '';
       addPanelOpen = false;
       await Promise.all([loadSubscriptions(), loadHistory()]);
       setSuccess(`Added ${payload?.subscription?.title || channelId}.`);
@@ -190,6 +210,7 @@
     editTitle = item.title || '';
     editChannel = item.channelId || '';
     editSource = normalizeSource(item.source);
+    editGroups = (item.groups || []).join(', ');
   };
 
   const cancelEdit = () => {
@@ -197,6 +218,7 @@
     editTitle = '';
     editChannel = '';
     editSource = 'manual';
+    editGroups = '';
   };
 
   const saveEdit = async () => {
@@ -217,7 +239,8 @@
         body: JSON.stringify({
           title: (editTitle || '').trim() || channelId,
           channelId,
-          source: normalizeSource(editSource)
+          source: normalizeSource(editSource),
+          groups: parseGroupInput(editGroups)
         })
       });
       const payload = await res.json().catch(() => ({}));
@@ -369,6 +392,97 @@
     }
   };
 
+  const runGroupAction = async (body, successText) => {
+    groupBusy = body.action;
+    setError('');
+    message = '';
+    try {
+      const res = await fetch(`${apiBase}/api/subscriptions/groups`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(body)
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(payload?.error || 'Failed to update groups.');
+      }
+      await Promise.all([loadSubscriptions(), loadHistory()]);
+      setSuccess(successText(payload?.changed ?? 0));
+      return true;
+    } catch (err) {
+      setError(err?.message || 'Failed to update groups.');
+      return false;
+    } finally {
+      groupBusy = '';
+    }
+  };
+
+  const bulkGroupAction = async (action) => {
+    const group = (bulkGroup || '').trim();
+    if (!group) {
+      setError('Enter a group name first.');
+      return;
+    }
+    if (!selectedRows.length) return;
+    await runGroupAction({ action, group, ids: selectedRows.map((row) => row.id) }, (changed) =>
+      action === 'add'
+        ? `Added ${changed} channel${changed === 1 ? '' : 's'} to ${group}.`
+        : `Removed ${changed} channel${changed === 1 ? '' : 's'} from ${group}.`
+    );
+  };
+
+  const renameGroup = async (group) => {
+    const next = prompt(`Rename "${group.name}" to:`, group.name)?.trim();
+    if (!next || next === group.name) return;
+    const ok = await runGroupAction({ action: 'rename', group: group.name, newName: next }, () => `Renamed ${group.name} to ${next}.`);
+    if (ok && groupFilter.toLowerCase() === group.name.toLowerCase()) {
+      groupFilter = next;
+    }
+  };
+
+  const deleteGroup = async (group) => {
+    if (!confirm(`Delete the group "${group.name}"? Its ${group.count} channel${group.count === 1 ? '' : 's'} stay subscribed; only the grouping is removed.`)) {
+      return;
+    }
+    const ok = await runGroupAction({ action: 'delete', group: group.name }, () => `Deleted group ${group.name}.`);
+    if (ok && groupFilter.toLowerCase() === group.name.toLowerCase()) {
+      groupFilter = 'all';
+    }
+  };
+
+  const setGroupFilterValue = (value) => {
+    groupFilter = value;
+    page = 1;
+  };
+
+  // FreeTube profiles / OPML-with-folders are rendered by the backend so the
+  // same exports are available to API-key clients via /api/sync/subscriptions.
+  const downloadServerExport = async (shape, group = '') => {
+    setError('');
+    try {
+      const params = new URLSearchParams({ shape });
+      if (group) params.set('group', group);
+      const res = await fetch(`${apiBase}/api/sync/subscriptions?${params}`);
+      if (!res.ok) {
+        const payload = await res.json().catch(() => ({}));
+        throw new Error(payload?.error || 'Export failed.');
+      }
+      const disposition = res.headers.get('content-disposition') || '';
+      const fileName = /filename="([^"]+)"/.exec(disposition)?.[1] || `subrelay-${shape}`;
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement('a');
+      link.href = url;
+      link.download = fileName;
+      document.body.appendChild(link);
+      link.click();
+      link.remove();
+      URL.revokeObjectURL(url);
+    } catch (err) {
+      setError(err?.message || 'Export failed.');
+    }
+  };
+
   const viewVersion = async (versionId) => {
     versionLoading = true;
     historyError = '';
@@ -449,16 +563,17 @@
       title: row.title,
       channelId: row.channelId,
       source: row.source,
+      groups: row.groups || [],
       updatedAt: row.updatedAt
     }));
 
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     if (format === 'csv') {
-      const header = ['id', 'title', 'channelId', 'source', 'updatedAt'];
+      const header = ['id', 'title', 'channelId', 'source', 'groups', 'updatedAt'];
       const lines = [header.join(',')];
       for (const item of items) {
         lines.push(
-          [item.id, item.title, item.channelId, item.source, item.updatedAt]
+          [item.id, item.title, item.channelId, item.source, item.groups.join('; '), item.updatedAt]
             .map((value) => csvCell(value))
             .join(',')
         );
@@ -611,6 +726,7 @@
     filtersPanelOpen = false;
     toolsPanelOpen = false;
     historyPanelOpen = false;
+    groupsPanelOpen = false;
     if (topActionsMenuEl) topActionsMenuEl.open = false;
   };
 
@@ -633,10 +749,17 @@
           ? !filtersPanelOpen
           : panel === 'tools'
             ? !toolsPanelOpen
-            : !historyPanelOpen;
+            : panel === 'groups'
+              ? !groupsPanelOpen
+              : !historyPanelOpen;
     closeAllPanels();
     if (nextState) {
-      if (panel === 'add') addPanelOpen = true;
+      if (panel === 'add') {
+        addPanelOpen = true;
+        // Adding while viewing a group files the new channel into it.
+        if (!addGroups && groupFilter !== 'all' && groupFilter !== UNGROUPED) addGroups = groupFilter;
+      }
+      if (panel === 'groups') groupsPanelOpen = true;
       if (panel === 'filters') filtersPanelOpen = true;
       if (panel === 'tools') toolsPanelOpen = true;
       if (panel === 'history') historyPanelOpen = true;
@@ -661,6 +784,7 @@
   const resetViewControls = () => {
     search = '';
     sourceFilter = 'all';
+    groupFilter = 'all';
     selectedOnly = false;
     sortBy = 'updatedAt';
     sortDir = 'desc';
@@ -728,15 +852,41 @@
 
   $: query = search.trim().toLowerCase();
 
+  $: groupSummaries = (() => {
+    const byKey = new Map();
+    for (const sub of subscriptions) {
+      for (const name of sub.groups || []) {
+        const key = name.toLowerCase();
+        const entry = byKey.get(key);
+        if (entry) entry.count += 1;
+        else byKey.set(key, { name, count: 1 });
+      }
+    }
+    return [...byKey.values()].sort((a, b) => a.name.localeCompare(b.name));
+  })();
+  $: ungroupedCount = subscriptions.filter((sub) => !(sub.groups || []).length).length;
+  $: if (
+    groupFilter !== 'all' &&
+    groupFilter !== UNGROUPED &&
+    !loading &&
+    !groupSummaries.some((group) => group.name.toLowerCase() === groupFilter.toLowerCase())
+  ) {
+    groupFilter = 'all';
+  }
+
   $: filteredSubscriptions = subscriptions.filter((sub) => {
     const matchesSearch =
       !query ||
       displayName(sub).toLowerCase().includes(query) ||
       (sub.channelId || '').toLowerCase().includes(query) ||
-      (sub.source || '').toLowerCase().includes(query);
+      (sub.source || '').toLowerCase().includes(query) ||
+      (sub.groups || []).some((group) => group.toLowerCase().includes(query));
     const matchesSource = sourceFilter === 'all' || normalizeSource(sub.source) === sourceFilter;
+    const matchesGroup =
+      groupFilter === 'all' ||
+      (groupFilter === UNGROUPED ? !(sub.groups || []).length : hasGroup(sub, groupFilter));
     const matchesSelection = !selectedOnly || selectedIds.has(sub.id);
-    return matchesSearch && matchesSource && matchesSelection;
+    return matchesSearch && matchesSource && matchesGroup && matchesSelection;
   });
 
   $: sortedSubscriptions = [...filteredSubscriptions].sort(sortComparator);
@@ -765,17 +915,19 @@
   $: hasActiveViewFilters =
     !!query ||
     sourceFilter !== 'all' ||
+    groupFilter !== 'all' ||
     selectedOnly ||
     sortBy !== 'updatedAt' ||
     sortDir !== 'desc' ||
     pageSize !== 25 ||
     density !== 'comfortable';
 
-  $: hasFilterConstraint = !!query || sourceFilter !== 'all' || selectedOnly;
+  $: hasFilterConstraint = !!query || sourceFilter !== 'all' || groupFilter !== 'all' || selectedOnly;
 
   $: activeFilterCount =
     Number(!!query) +
     Number(sourceFilter !== 'all') +
+    Number(groupFilter !== 'all') +
     Number(selectedOnly) +
     Number(sortBy !== 'updatedAt' || sortDir !== 'desc') +
     Number(pageSize !== 25) +
@@ -928,6 +1080,9 @@
               <button type="button" on:click={() => togglePanel('tools')}>
                 {toolsPanelOpen ? 'Hide tools panel' : 'Open tools panel'}
               </button>
+              <button type="button" on:click={() => togglePanel('groups')}>
+                {groupsPanelOpen ? 'Hide groups panel' : 'Open groups panel'}
+              </button>
               <button type="button" on:click={() => togglePanel('history')}>
                 {historyPanelOpen ? 'Hide history panel' : 'Open history panel'}
               </button>
@@ -972,6 +1127,55 @@
       </div>
     </div>
 
+    <datalist id="channel-group-options">
+      {#each groupSummaries as group (group.name)}
+        <option value={group.name}></option>
+      {/each}
+    </datalist>
+
+    {#if hasAnySubscriptions}
+      <nav class="group-strip" aria-label="Channel groups">
+        <button
+          type="button"
+          class="group-chip"
+          class:is-active={groupFilter === 'all'}
+          aria-pressed={groupFilter === 'all'}
+          on:click={() => setGroupFilterValue('all')}
+        >
+          All <span>{subscriptions.length}</span>
+        </button>
+        {#each groupSummaries as group (group.name)}
+          <button
+            type="button"
+            class="group-chip"
+            class:is-active={groupFilter.toLowerCase() === group.name.toLowerCase()}
+            aria-pressed={groupFilter.toLowerCase() === group.name.toLowerCase()}
+            on:click={() => setGroupFilterValue(group.name)}
+          >
+            {group.name} <span>{group.count}</span>
+          </button>
+        {/each}
+        {#if groupSummaries.length}
+          <button
+            type="button"
+            class="group-chip"
+            class:is-active={groupFilter === UNGROUPED}
+            aria-pressed={groupFilter === UNGROUPED}
+            on:click={() => setGroupFilterValue(UNGROUPED)}
+          >
+            Ungrouped <span>{ungroupedCount}</span>
+          </button>
+        {:else}
+          <small class="group-strip__hint">
+            No groups yet. Select channels and use "Add to group", or import FreeTube profiles, TubeShelf lists, or NewPipe channel groups.
+          </small>
+        {/if}
+        <button type="button" class="mini-ghost group-strip__manage" on:click={() => togglePanel('groups')}>
+          {groupsPanelOpen ? 'Hide groups' : 'Manage groups'}
+        </button>
+      </nav>
+    {/if}
+
     {#if hasActiveViewFilters}
       <div class="active-view-bar" aria-label="Active view filters">
         <div class="active-view-bar__chips">
@@ -981,6 +1185,11 @@
           {#if sourceFilter !== 'all'}
             <button type="button" class="active-view-chip" on:click={() => setSourceFilterValue('all')}>
               Source: {sourceFilter}
+            </button>
+          {/if}
+          {#if groupFilter !== 'all'}
+            <button type="button" class="active-view-chip" on:click={() => setGroupFilterValue('all')}>
+              Group: {groupFilter === UNGROUPED ? 'Ungrouped' : groupFilter}
             </button>
           {/if}
           {#if selectedOnly}
@@ -1042,6 +1251,16 @@
               on:keydown={(event) => event.key === 'Enter' && !adding && addSubscription()}
             />
           </label>
+          <label class="field utility-field">
+            Groups
+            <input
+              type="text"
+              placeholder="Optional, comma-separated"
+              list="channel-group-options"
+              bind:value={addGroups}
+              on:keydown={(event) => event.key === 'Enter' && !adding && addSubscription()}
+            />
+          </label>
           <label class="field utility-field utility-field--narrow">
             Source
             <select bind:value={addSource}>
@@ -1080,6 +1299,16 @@
               {#each sourceOptions as source}
                 <option value={source}>{source}</option>
               {/each}
+            </select>
+          </label>
+          <label class="field utility-field">
+            Group
+            <select bind:value={groupFilter} on:change={onFilterChange}>
+              <option value="all">All groups</option>
+              {#each groupSummaries as group (group.name)}
+                <option value={group.name}>{group.name} ({group.count})</option>
+              {/each}
+              <option value={UNGROUPED}>Ungrouped ({ungroupedCount})</option>
             </select>
           </label>
           <label class="field utility-field">
@@ -1159,6 +1388,63 @@
             <small>Invidious / TubeShelf sync sources</small>
           </a>
         </div>
+      </section>
+    {/if}
+
+    {#if groupsPanelOpen}
+      <section class="utility-panel" aria-label="Channel groups">
+        <div class="utility-panel__header">
+          <div>
+            <h2>Channel groups</h2>
+            <p>
+              Groups travel with your channels: TubeShelf lists, FreeTube profiles, NewPipe channel groups, and OPML
+              folders all import as groups, and export back out as FreeTube profiles or OPML folders.
+            </p>
+          </div>
+          <button type="button" class="mini-ghost" on:click={closeAllPanels}>Close</button>
+        </div>
+
+        <div class="group-exports">
+          <button type="button" class="tool-tile" on:click={() => downloadServerExport('freetube')} disabled={!hasAnySubscriptions}>
+            <strong>Export FreeTube profiles</strong>
+            <small>Every group becomes a FreeTube profile. Import in FreeTube under Settings &rarr; Data Settings &rarr; Import Subscriptions.</small>
+          </button>
+          <button type="button" class="tool-tile" on:click={() => downloadServerExport('opml')} disabled={!hasAnySubscriptions}>
+            <strong>Export OPML with folders</strong>
+            <small>One folder per group, for RSS readers and apps that understand OPML folders.</small>
+          </button>
+        </div>
+
+        {#if !groupSummaries.length}
+          <div class="empty-state compact">
+            <strong>No groups yet</strong>
+            <small>
+              Select channels in the list below and use "Add to group", set groups while editing a channel, or import a
+              FreeTube profile export, TubeShelf lists, a NewPipe backup ZIP, or an OPML file with folders.
+            </small>
+          </div>
+        {:else}
+          <div class="group-manage-list">
+            {#each groupSummaries as group (group.name)}
+              <div class="group-manage-row">
+                <button type="button" class="group-manage-row__name" on:click={() => setGroupFilterValue(group.name)}>
+                  <strong>{group.name}</strong>
+                  <small>{group.count} channel{group.count === 1 ? '' : 's'}</small>
+                </button>
+                <div class="group-manage-row__actions">
+                  <button type="button" class="mini-ghost" on:click={() => downloadServerExport('freetube', group.name)}>FreeTube</button>
+                  <button type="button" class="mini-ghost" on:click={() => downloadServerExport('opml', group.name)}>OPML</button>
+                  <button type="button" class="mini-ghost" on:click={() => renameGroup(group)} disabled={!!groupBusy}>Rename</button>
+                  <button type="button" class="mini-ghost danger" on:click={() => deleteGroup(group)} disabled={!!groupBusy}>Delete</button>
+                </div>
+              </div>
+            {/each}
+          </div>
+          <p class="helper">
+            Tip: TubeShelf imports into one list at a time, so use the per-group OPML export and pick the matching list
+            in TubeShelf's import dialog.
+          </p>
+        {/if}
       </section>
     {/if}
 
@@ -1364,6 +1650,22 @@
             <button type="button" class="mini-ghost" on:click={bulkApplySource} disabled={bulkBusy}>
               {bulkBusy ? 'Working...' : 'Apply source'}
             </button>
+            <label class="field utility-field utility-field--narrow">
+              Group
+              <input
+                type="text"
+                placeholder="Group name"
+                list="channel-group-options"
+                bind:value={bulkGroup}
+                disabled={bulkBusy || !!groupBusy}
+              />
+            </label>
+            <button type="button" class="mini-ghost" on:click={() => bulkGroupAction('add')} disabled={bulkBusy || !!groupBusy || !bulkGroup.trim()}>
+              {groupBusy === 'add' ? 'Adding...' : 'Add to group'}
+            </button>
+            <button type="button" class="mini-ghost" on:click={() => bulkGroupAction('remove')} disabled={bulkBusy || !!groupBusy || !bulkGroup.trim()}>
+              {groupBusy === 'remove' ? 'Removing...' : 'Remove from group'}
+            </button>
             <button type="button" class="mini-ghost" on:click={() => exportRows(selectedRows, 'csv')} disabled={bulkBusy || !selectedRows.length}>
               Export CSV
             </button>
@@ -1378,7 +1680,7 @@
     <div class="list-shell">
       <div class="list-shell__header">
         <div>
-          <h2>All channels</h2>
+          <h2>{groupFilter === 'all' ? 'All channels' : groupFilter === UNGROUPED ? 'Ungrouped channels' : groupFilter}</h2>
           <p>
             {listHeaderStatusText}
           </p>
@@ -1462,6 +1764,10 @@
                       Channel URL or ID
                       <input type="text" bind:value={editChannel} />
                     </label>
+                    <label class="field utility-field utility-field--wide">
+                      Groups
+                      <input type="text" placeholder="Comma-separated, e.g. Music, Tech" list="channel-group-options" bind:value={editGroups} />
+                    </label>
                     <label class="field utility-field utility-field--narrow">
                       Source
                       <select bind:value={editSource}>
@@ -1490,6 +1796,13 @@
                     <div class="channel-meta__line1">
                       <strong>{displayName(sub)}</strong>
                     </div>
+                    {#if sub.groups?.length}
+                      <div class="channel-groups">
+                        {#each sub.groups as group}
+                          <button type="button" class="channel-group-tag" on:click={() => setGroupFilterValue(group)}>{group}</button>
+                        {/each}
+                      </div>
+                    {/if}
                   </div>
                 {/if}
               </div>
@@ -1942,6 +2255,131 @@
     background: color-mix(in srgb, var(--surface-2) 86%, transparent);
   }
 
+  .group-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .group-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    border: 1px solid color-mix(in srgb, var(--border) 72%, transparent);
+    background: color-mix(in srgb, var(--surface) 88%, transparent);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 6px 12px;
+    font: inherit;
+    font-size: 0.84rem;
+    line-height: 1.1;
+    max-width: min(32ch, 100%);
+    cursor: pointer;
+  }
+
+  .group-chip span {
+    color: var(--text-muted);
+    font-size: 0.76rem;
+  }
+
+  .group-chip:hover {
+    background: color-mix(in srgb, var(--surface-2) 86%, transparent);
+  }
+
+  .group-chip.is-active {
+    border-color: color-mix(in srgb, var(--accent-2) 55%, var(--border));
+    background: color-mix(in srgb, var(--accent-2) 14%, var(--surface));
+  }
+
+  .group-chip.is-active span {
+    color: inherit;
+  }
+
+  .group-strip__hint {
+    color: var(--text-muted);
+    flex: 1 1 280px;
+    min-width: 0;
+  }
+
+  .group-strip__manage {
+    margin-left: auto;
+  }
+
+  .group-exports {
+    display: grid;
+    gap: 10px;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .group-manage-list {
+    display: grid;
+    gap: 6px;
+  }
+
+  .group-manage-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    border: 1px solid color-mix(in srgb, var(--border) 78%, transparent);
+    border-radius: 12px;
+    padding: 8px 10px;
+    background: color-mix(in srgb, var(--surface-2) 50%, transparent);
+  }
+
+  .group-manage-row__name {
+    display: grid;
+    gap: 2px;
+    text-align: left;
+    border: 0;
+    background: none;
+    color: inherit;
+    font: inherit;
+    padding: 0;
+    cursor: pointer;
+    min-width: 0;
+  }
+
+  .group-manage-row__name small {
+    color: var(--text-muted);
+  }
+
+  .group-manage-row__actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .channel-groups {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .channel-group-tag {
+    border: 1px solid color-mix(in srgb, var(--accent-2) 30%, var(--border));
+    background: color-mix(in srgb, var(--accent-2) 8%, transparent);
+    color: var(--text);
+    border-radius: 999px;
+    padding: 2px 8px;
+    font: inherit;
+    font-size: 0.74rem;
+    line-height: 1.3;
+    cursor: pointer;
+  }
+
+  .channel-group-tag:hover {
+    background: color-mix(in srgb, var(--accent-2) 16%, transparent);
+  }
+
+  @media (max-width: 700px) {
+    .group-exports {
+      grid-template-columns: 1fr;
+    }
+  }
+
   .utility-panel {
     border: 1px solid color-mix(in srgb, var(--border) 84%, transparent);
     border-radius: 18px;
@@ -1994,11 +2432,11 @@
   }
 
   .utility-panel__body--grid4 {
-    grid-template-columns: 1.8fr 1.2fr 0.8fr auto;
+    grid-template-columns: 1.8fr 1.2fr 1fr 0.8fr auto;
   }
 
   .utility-panel__body--grid6 {
-    grid-template-columns: 1.8fr repeat(5, minmax(0, 1fr));
+    grid-template-columns: 1.8fr repeat(6, minmax(0, 1fr));
   }
 
   .utility-panel__footer {
@@ -2335,7 +2773,7 @@
 
   .selection-dock__panel {
     display: grid;
-    grid-template-columns: minmax(180px, 1fr) auto auto auto;
+    grid-template-columns: minmax(150px, 1fr) auto minmax(150px, 1fr) auto auto auto auto;
     gap: 8px;
     align-items: end;
   }
@@ -2595,7 +3033,7 @@
 
   .channel-editor {
     display: grid;
-    grid-template-columns: 1.2fr 1.4fr 0.8fr auto;
+    grid-template-columns: 1.1fr 1.2fr 1.2fr 0.8fr auto;
     gap: 8px;
     align-items: end;
   }

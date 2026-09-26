@@ -122,6 +122,10 @@ func (s *Server) handleInvidiousPull(w http.ResponseWriter, r *http.Request) {
 	}
 
 	next, skippedLocalChanges := mergeInvidiousSubscriptions(existing, remoteSubscriptions, payload.Replace)
+	if payload.Replace {
+		// Invidious has no groups, so a replace keeps existing group assignments.
+		next = carryOverGroups(existing, next)
+	}
 	diff := computeSubscriptionDiff(existing, next)
 
 	if err := s.store.SaveSubscriptions(r.Context(), next); err != nil {

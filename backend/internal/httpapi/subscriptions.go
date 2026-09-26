@@ -17,6 +17,9 @@ type subscriptionPayload struct {
 	Title     string `json:"title"`
 	ChannelID string `json:"channelId"`
 	Source    string `json:"source"`
+	// Groups is a pointer so PATCH can tell "leave groups alone" (absent)
+	// apart from "remove from all groups" (an empty array).
+	Groups *[]string `json:"groups"`
 }
 
 type subscriptionRestorePayload struct {
@@ -186,6 +189,9 @@ func (s *Server) createSubscription(w http.ResponseWriter, r *http.Request) {
 		Source:    normalizeSource(payload.Source),
 		UpdatedAt: time.Now().UTC(),
 	}
+	if payload.Groups != nil {
+		subscription.Groups = normalizeGroups(*payload.Groups)
+	}
 
 	subscriptions = append(subscriptions, subscription)
 	if err := s.store.SaveSubscriptions(r.Context(), subscriptions); err != nil {
@@ -232,6 +238,9 @@ func (s *Server) updateSubscription(w http.ResponseWriter, r *http.Request, id s
 		}
 		if strings.TrimSpace(payload.Source) != "" {
 			sub.Source = normalizeSource(payload.Source)
+		}
+		if payload.Groups != nil {
+			sub.Groups = normalizeGroups(*payload.Groups)
 		}
 		sub.UpdatedAt = time.Now().UTC()
 

@@ -54,17 +54,14 @@ func (s *Store) ListSubscriptions(_ context.Context) ([]model.Subscription, erro
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	copyOut := make([]model.Subscription, len(s.subscriptions))
-	copy(copyOut, s.subscriptions)
-	return copyOut, nil
+	return cloneSubscriptions(s.subscriptions), nil
 }
 
 func (s *Store) SaveSubscriptions(_ context.Context, subscriptions []model.Subscription) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.subscriptions = make([]model.Subscription, len(subscriptions))
-	copy(s.subscriptions, subscriptions)
+	s.subscriptions = cloneSubscriptions(subscriptions)
 
 	version := model.SubscriptionVersion{
 		SubscriptionVersionSummary: model.SubscriptionVersionSummary{
@@ -129,5 +126,10 @@ func (s *Store) SaveSettings(_ context.Context, settings model.AppSettings) erro
 func cloneSubscriptions(in []model.Subscription) []model.Subscription {
 	out := make([]model.Subscription, len(in))
 	copy(out, in)
+	for i := range out {
+		if out[i].Groups != nil {
+			out[i].Groups = append([]string(nil), out[i].Groups...)
+		}
+	}
 	return out
 }

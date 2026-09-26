@@ -55,6 +55,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/subscriptions/history", s.handleSubscriptionHistory)
 	mux.HandleFunc("/api/subscriptions/history/", s.handleSubscriptionHistory)
 	mux.HandleFunc("/api/subscriptions/restore", s.handleSubscriptionRestore)
+	mux.HandleFunc("/api/subscriptions/groups", s.handleSubscriptionGroups)
 	mux.HandleFunc("/api/subscriptions/", s.handleSubscriptionByID)
 	mux.HandleFunc("/api/imports/auto", s.handleAutoImport)
 	mux.HandleFunc("/api/imports/newpipe", s.handleNewPipeImport)

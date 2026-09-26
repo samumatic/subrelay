@@ -71,11 +71,36 @@ SubRelay stores subscriptions in a canonical format similar to:
   "title": "Example Channel",
   "channelId": "UCxxxxxxxxxxxxxxxxxxxxxx",
   "source": "manual",
+  "groups": ["Music", "Tech"],
   "updatedAt": "2026-02-24T18:20:20Z"
 }
 ```
 
 For deduplication and sync matching, SubRelay uses `channelId` as the primary key (falling back to internal IDs only when necessary).
+
+`groups` is optional (omitted when a channel is in no group). See [Channel groups](#channel-groups).
+
+## Channel groups
+
+Channel groups are SubRelay's portable version of the per-app ways people organize subscriptions:
+
+| App | Imports as groups | Exports groups |
+| --- | --- | --- |
+| TubeShelf | Lists (`GET /api/subscription-lists` payload or a TubeShelf connector endpoint pointing at it). The default list maps to "no group". | Per-group OPML (`shape=opml&group=...`), imported into the matching TubeShelf list |
+| FreeTube | Profiles (the `freetube-subscriptions-*.db` / profiles export). "All Channels" maps to "no group". | `shape=freetube`: one FreeTube profile per group |
+| NewPipe | Channel groups, from the full backup ZIP (`newpipe.db`). The plain `subscriptions.json` export has no groups. | Not supported: NewPipe can only import groups by restoring a full backup |
+| OPML | Folder outlines. YouTube's single "YouTube Subscriptions" wrapper folder is not treated as a group. | `shape=opml`: one folder per group |
+| Any JSON client | A `groups` (or `tags`) string array on each subscription | Canonical export includes `groups` |
+
+Rules:
+
+- A channel can be in any number of groups. A group exists while at least one channel is in it.
+- Group names are compared case-insensitively and whitespace-normalized (max 64 characters).
+- **Merge** (the default) never removes a channel from a group; it adds any groups the incoming data puts known channels in.
+- **Replace** from a source that carries no groups at all (YouTube, Invidious, plain lists) keeps existing group assignments for channels that remain. A replace payload that does carry groups is authoritative.
+- Snapshot restore restores groups exactly as they were.
+
+Admin-only group management (web session): `GET /api/subscriptions/groups` lists `{name, count}`; `POST /api/subscriptions/groups` takes `{"action": "add"|"remove", "group": "...", "ids": [...]}`, `{"action": "rename", "group": "...", "newName": "..."}`, or `{"action": "delete", "group": "..."}` (deleting a group keeps its channels subscribed). `PATCH /api/subscriptions/{id}` accepts `groups` to set one channel's groups.
 
 ## Endpoint Details
 
@@ -142,6 +167,20 @@ Response includes:
 - `count`
 - `exportedAt`
 - `channelIds`
+
+### Group-aware file exports
+
+```bash
+# FreeTube subscriptions/profiles file (every group becomes a profile)
+curl -s "$SUBRELAY_URL/api/sync/subscriptions?shape=freetube" \
+  -H "Authorization: Bearer $SUBRELAY_API_KEY" -o freetube-subscriptions.db
+
+# OPML with one folder per group
+curl -s "$SUBRELAY_URL/api/sync/subscriptions?shape=opml" \
+  -H "Authorization: Bearer $SUBRELAY_API_KEY" -o subrelay-subscriptions.opml
+```
+
+Add `group=<name>` to any shape (including `canonical` and `ids`) to export only that group's channels.
 
 ### 3) `POST /api/sync/subscriptions` (JSON Sync)
 
@@ -255,8 +294,8 @@ Common recognized channel ID / URL fields include:
 Compatibility targets include:
 
 - Invidious (current + older JSON variants)
-- FreeTube (including legacy key variants like `_id`, `channelName`)
-- TubeShelf-style JSON payloads
+- FreeTube (including legacy key variants like `_id`, `channelName`, and profile exports, whose profiles become groups)
+- TubeShelf-style JSON payloads, including TubeShelf lists (lists become groups)
 - app-specific JSON payloads that still include channel IDs or channel URLs
 
 ## Sync Response Semantics (`POST /api/sync/subscriptions`)
@@ -324,7 +363,7 @@ If the admin has `autoMergeImports` on, imports apply immediately as before: `st
 
 - YouTube / Google Takeout: `.opml`, `.xml`
 - NewPipe: `.zip`, `.db`, `.sqlite`, `.json`
-- FreeTube: `.json`
+- FreeTube: `.db` (native newline-delimited subscriptions/profiles export), `.json`
 - Invidious: `.json`
 - TubeShelf-compatible: `.json`
 - Generic channel lists: `.csv`, `.txt`, `.list`

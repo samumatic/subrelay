@@ -15,6 +15,7 @@ type Subscription struct {
 	Title     string    `json:"title"`
 	ChannelID string    `json:"channelId"`
 	Source    string    `json:"source"`
+	Groups    []string  `json:"groups,omitempty"`
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 

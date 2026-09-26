@@ -409,6 +409,8 @@ func parseNewPipeDB(dbPath string) ([]model.Subscription, map[string]int, error)
 	}
 	defer rows.Close()
 
+	groupsByUID := readNewPipeFeedGroups(db)
+
 	subs := make([]model.Subscription, 0)
 	for rows.Next() {
 		var uid int64
@@ -434,6 +436,7 @@ func parseNewPipeDB(dbPath string) ([]model.Subscription, map[string]int, error)
 			Title:     title,
 			ChannelID: channelID,
 			Source:    fmt.Sprintf("newpipe:%d", serviceID),
+			Groups:    groupsByUID[uid],
 			UpdatedAt: time.Now().UTC(),
 		})
 	}
@@ -442,6 +445,33 @@ func parseNewPipeDB(dbPath string) ([]model.Subscription, map[string]int, error)
 	}
 
 	return subs, tableCounts, nil
+}
+
+// readNewPipeFeedGroups maps subscription uid -> NewPipe channel group names
+// ("feed groups" in NewPipe's schema). They only exist in the full backup
+// (newpipe.db), not in the plain subscriptions.json export. Older backups
+// without these tables just yield no groups.
+func readNewPipeFeedGroups(db *sql.DB) map[int64][]string {
+	out := make(map[int64][]string)
+	rows, err := db.Query(`
+		SELECT j.subscription_id, g.name
+		FROM feed_group_subscription_join j
+		JOIN feed_group g ON g.uid = j.group_id
+		ORDER BY g.sort_order, g.uid`)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var subscriptionUID int64
+		var name sql.NullString
+		if err := rows.Scan(&subscriptionUID, &name); err != nil {
+			continue
+		}
+		out[subscriptionUID] = unionGroups(out[subscriptionUID], []string{name.String})
+	}
+	return out
 }
 
 type newPipeJSONEntry struct {
@@ -612,7 +642,7 @@ func newImportID() string {
 }
 
 func dedupeSubscriptions(subs []model.Subscription) ([]model.Subscription, []string) {
-	seen := make(map[string]bool)
+	seen := make(map[string]int)
 	deduped := make([]model.Subscription, 0, len(subs))
 	duplicates := 0
 
@@ -621,11 +651,14 @@ func dedupeSubscriptions(subs []model.Subscription) ([]model.Subscription, []str
 		if key == "" {
 			continue
 		}
-		if seen[key] {
+		if idx, ok := seen[key]; ok {
 			duplicates++
+			// A channel listed twice (e.g. once per group) keeps every group.
+			deduped[idx].Groups = unionGroups(deduped[idx].Groups, sub.Groups)
 			continue
 		}
-		seen[key] = true
+		seen[key] = len(deduped)
+		sub.Groups = normalizeGroups(sub.Groups)
 		deduped = append(deduped, sub)
 	}
 
@@ -639,13 +672,13 @@ func mergeImportedSubscriptions(existing, imported []model.Subscription) ([]mode
 	merged := make([]model.Subscription, 0, len(existing)+len(imported))
 	merged = append(merged, existing...)
 
-	seen := make(map[string]bool, len(existing)+len(imported))
-	for _, sub := range existing {
+	indexByKey := make(map[string]int, len(existing)+len(imported))
+	for i, sub := range existing {
 		key := subscriptionKey(sub)
 		if key == "" {
 			continue
 		}
-		seen[key] = true
+		indexByKey[key] = i
 	}
 
 	skippedExisting := 0
@@ -654,11 +687,19 @@ func mergeImportedSubscriptions(existing, imported []model.Subscription) ([]mode
 		if key == "" {
 			continue
 		}
-		if seen[key] {
+		if idx, ok := indexByKey[key]; ok {
 			skippedExisting++
+			// Additive merge: the channel itself is already known, but any
+			// groups the import puts it in are added to the ones it has.
+			if len(sub.Groups) > 0 && !groupsEqual(merged[idx].Groups, unionGroups(merged[idx].Groups, sub.Groups)) {
+				updated := merged[idx]
+				updated.Groups = unionGroups(updated.Groups, sub.Groups)
+				updated.UpdatedAt = time.Now().UTC()
+				merged[idx] = updated
+			}
 			continue
 		}
-		seen[key] = true
+		indexByKey[key] = len(merged)
 		merged = append(merged, sub)
 	}
 
@@ -692,7 +733,7 @@ func computeSubscriptionDiff(existing, imported []model.Subscription) subscripti
 		}
 		if prev, ok := existingMap[key]; ok {
 			visited[key] = true
-			if strings.TrimSpace(prev.Title) != strings.TrimSpace(sub.Title) || prev.Source != sub.Source {
+			if strings.TrimSpace(prev.Title) != strings.TrimSpace(sub.Title) || prev.Source != sub.Source || !groupsEqual(prev.Groups, sub.Groups) {
 				diff.Updated = append(diff.Updated, subscriptionUpdate{Before: prev, After: sub})
 			} else {
 				unchangedCount++

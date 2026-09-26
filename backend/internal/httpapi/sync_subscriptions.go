@@ -36,12 +36,17 @@ func (s *Server) handleSyncCapabilities(w http.ResponseWriter, r *http.Request) 
 				"merge", "replace", "preview",
 			},
 			"maxJSONPayloadBytes": maxSyncAPIPayloadSize,
-			"mergeBehavior":       "additive (keeps existing channels, adds new channels, skips duplicates)",
+			"mergeBehavior":       "additive (keeps existing channels, adds new channels, skips duplicates; adds any groups the payload puts known channels in)",
+			"exportShapes":        []string{"canonical", "ids", "freetube", "opml"},
+			"exportFilters":       []string{"group"},
+			"groups":              "each subscription may carry a groups array (channel groups: TubeShelf lists, FreeTube profiles, NewPipe channel groups, OPML folders)",
 			"jsonCompatibility": []string{
 				"canonical SubRelay payloads",
 				"Invidious JSON (authorId/authorUrl variants)",
 				"FreeTube JSON (legacy key variants like _id/channelName)",
+				"FreeTube profiles (profiles become groups)",
 				"TubeShelf-style JSON (subscriptions/items/channels/data)",
+				"TubeShelf lists (GET /api/subscription-lists; lists become groups)",
 				"generic JSON arrays/objects with nested subscription lists",
 			},
 		},
@@ -51,7 +56,7 @@ func (s *Server) handleSyncCapabilities(w http.ResponseWriter, r *http.Request) 
 			"supportedApplications": []map[string]any{
 				{"name": "YouTube / Google Takeout", "formats": []string{".opml", ".xml"}},
 				{"name": "NewPipe", "formats": []string{".zip", ".db", ".sqlite", ".json"}},
-				{"name": "FreeTube", "formats": []string{".json"}},
+				{"name": "FreeTube", "formats": []string{".db", ".json"}},
 				{"name": "Invidious", "formats": []string{".json"}},
 				{"name": "TubeShelf-compatible", "formats": []string{".json"}},
 				{"name": "Generic channel lists", "formats": []string{".csv", ".txt", ".list"}},
@@ -89,6 +94,39 @@ func (s *Server) exportSyncSubscriptions(w http.ResponseWriter, r *http.Request)
 		shape = "canonical"
 	}
 
+	group := normalizeGroupName(r.URL.Query().Get("group"))
+	subscriptions = filterSubscriptionsByGroup(subscriptions, group)
+	fileSuffix := ""
+	if group != "" {
+		fileSuffix = "-" + groupSlug(group)
+	}
+
+	fileSubscriptions := subscriptions
+	if group != "" {
+		// A per-group file should hold just that group, not every other group
+		// its channels also happen to be in.
+		fileSubscriptions = restrictToGroup(subscriptions, group)
+	}
+
+	switch shape {
+	case "freetube":
+		body, err := buildFreeTubeProfilesExport(fileSubscriptions)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to build FreeTube export"})
+			return
+		}
+		writeDownload(w, "application/x-ndjson; charset=utf-8", "freetube-subscriptions"+fileSuffix+".db", body)
+		return
+	case "opml":
+		body, err := buildGroupedOPMLExport(fileSubscriptions)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to build OPML export"})
+			return
+		}
+		writeDownload(w, "application/xml; charset=utf-8", "subrelay-subscriptions"+fileSuffix+".opml", body)
+		return
+	}
+
 	if shape == "ids" {
 		ids := make([]string, 0, len(subscriptions))
 		for _, sub := range subscriptions {
@@ -114,6 +152,7 @@ func (s *Server) exportSyncSubscriptions(w http.ResponseWriter, r *http.Request)
 		"count":         len(subscriptions),
 		"exportedAt":    time.Now().UTC(),
 		"subscriptions": subscriptions,
+		"groups":        summarizeGroups(subscriptions),
 		"schema": map[string]any{
 			"name":        "subrelay.sync.subscriptions",
 			"version":     1,
@@ -193,6 +232,10 @@ func (s *Server) importSyncSubscriptions(w http.ResponseWriter, r *http.Request)
 		if skippedExisting > 0 {
 			warnings = append(warnings, "skipped "+itoa(skippedExisting)+" channels already in current list")
 		}
+	} else {
+		// A replace from a group-unaware client keeps existing groups for the
+		// channels that remain; a payload that carries groups is authoritative.
+		nextSubs = carryOverGroups(existing, nextSubs)
 	}
 
 	diff := computeSubscriptionDiff(existing, nextSubs)
