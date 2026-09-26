@@ -89,6 +89,11 @@ func (s *Server) withAPIAuth(next http.Handler) http.Handler {
 		}
 
 		if s.auth.isInternalAuthorized(r) {
+			// The web app's relay says which signed-in user it's acting for.
+			// Trusted only here, after the internal secret checked out.
+			if userID := strings.TrimSpace(r.Header.Get("X-SubRelay-User-Id")); userID != "" {
+				r = r.WithContext(context.WithValue(r.Context(), requestUserIDKey{}, userID))
+			}
 			next.ServeHTTP(w, r)
 			return
 		}
@@ -113,8 +118,18 @@ func (s *Server) withAPIAuth(next http.Handler) http.Handler {
 			return
 		}
 
+		r = r.WithContext(context.WithValue(r.Context(), requestUserIDKey{}, identity.UserID))
 		next.ServeHTTP(w, r)
 	})
+}
+
+type requestUserIDKey struct{}
+
+// requestUserID is the SubRelay user a request acts for: the relay's
+// signed-in user, or the owner of the API key used. Empty when unknown.
+func requestUserID(r *http.Request) string {
+	userID, _ := r.Context().Value(requestUserIDKey{}).(string)
+	return userID
 }
 
 func (a *apiAuthenticator) isInternalAuthorized(r *http.Request) bool {

@@ -49,6 +49,13 @@
     prune: false
   };
 
+  // Kept out of connectorConfig on purpose: that object autosaves on every
+  // change, which would save a half-typed key. The saved key is never sent
+  // back to the browser - only whether one exists.
+  let tubeshelfHasApiKey = Boolean(data?.userConnectors?.tubeshelf?.hasApiKey);
+  let tubeshelfApiKeyInput = '';
+  let tubeshelfKeySaving = false;
+
   let lastSavedConnectorConfig = JSON.stringify(connectorConfig);
   let autoSaveTimer = null;
   let connectorStateLoaded = true;
@@ -152,8 +159,45 @@
         endpoint: settings?.tubeshelf?.endpoint || ''
       }
     };
+    tubeshelfHasApiKey = Boolean(settings?.tubeshelf?.hasApiKey);
     lastSavedConnectorConfig = JSON.stringify(connectorConfig);
     connectorStateLoaded = true;
+  };
+
+  const saveTubeShelfApiKey = async ({ clear = false } = {}) => {
+    const apiKey = tubeshelfApiKeyInput.trim();
+    if (!clear && !apiKey) {
+      setNotice('error', 'Paste a TubeShelf API key first.');
+      return;
+    }
+    if (clear && !confirm('Remove the saved TubeShelf API key? Pull, push, and automatic sync will stop working until you add a new one.')) {
+      return;
+    }
+
+    tubeshelfKeySaving = true;
+    try {
+      const res = await fetch('/api/user/connectors', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          ...connectorConfig,
+          tubeshelf: clear
+            ? { ...connectorConfig.tubeshelf, clearApiKey: true }
+            : { ...connectorConfig.tubeshelf, apiKey }
+        })
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok) {
+        throw new Error(payload?.error || 'Failed to save the TubeShelf API key.');
+      }
+      applyUserConnectorPayload(payload);
+      tubeshelfApiKeyInput = '';
+      setNotice('success', clear ? 'TubeShelf API key removed.' : 'TubeShelf API key saved.');
+    } catch (error) {
+      setNotice('error', error?.message || 'Failed to save the TubeShelf API key.');
+    } finally {
+      tubeshelfKeySaving = false;
+    }
   };
 
   const loadConnectorState = async () => {
@@ -650,10 +694,54 @@
             <input
               type="url"
               bind:value={connectorConfig.tubeshelf.endpoint}
-              placeholder="https://tubeshelf.example/api"
+              placeholder="https://tubeshelf.example"
             />
-            <small class="helper">Stored per user to support personal TubeShelf instances.</small>
+            <small class="helper">
+              Your TubeShelf's address. TubeShelf lists sync as SubRelay channel groups. Changing
+              to a different host removes a saved API key.
+            </small>
           </label>
+          <div class="field">
+            <label for="tubeshelf-api-key">TubeShelf API key</label>
+            <div class="api-key-row">
+              <input
+                id="tubeshelf-api-key"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                bind:value={tubeshelfApiKeyInput}
+                placeholder={tubeshelfHasApiKey ? 'Saved - paste a new key to replace it' : 'tsk_...'}
+                disabled={tubeshelfKeySaving}
+              />
+              <button
+                type="button"
+                class="btn ghost"
+                on:click={() => saveTubeShelfApiKey()}
+                disabled={tubeshelfKeySaving || !tubeshelfApiKeyInput.trim()}
+              >
+                {tubeshelfKeySaving ? 'Saving…' : tubeshelfHasApiKey ? 'Replace key' : 'Save key'}
+              </button>
+              {#if tubeshelfHasApiKey}
+                <button
+                  type="button"
+                  class="btn ghost"
+                  on:click={() => saveTubeShelfApiKey({ clear: true })}
+                  disabled={tubeshelfKeySaving}
+                >
+                  Remove
+                </button>
+              {/if}
+            </div>
+            <small class="helper">
+              {#if tubeshelfHasApiKey}
+                <span class="badge success">Key saved</span>
+              {:else}
+                <span class="badge">No key</span>
+              {/if}
+              Create one in TubeShelf under Account Settings &rarr; API Keys. It's only sent to the
+              endpoint above and is never shown again here.
+            </small>
+          </div>
           <label class="toggle">
             <div>
               <strong>Replace canonical list on pull</strong>
@@ -739,3 +827,16 @@
     {/if}
   </div>
 {/if}
+
+<style>
+  .api-key-row {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+  }
+
+  .api-key-row input {
+    flex: 1 1 220px;
+    min-width: 0;
+  }
+</style>

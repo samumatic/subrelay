@@ -11,13 +11,26 @@ export type UserConnectorSettings = {
   tubeshelf: {
     enabled: boolean;
     endpoint: string;
+    /** Whether a TubeShelf API key is saved. The key itself never leaves the server. */
+    hasApiKey: boolean;
   };
 };
+
+/**
+ * What a save may do with the TubeShelf API key: a non-empty `apiKey` replaces
+ * it, `clearApiKey` removes it, and neither keeps the saved one.
+ */
+export type TubeShelfApiKeyChange = {
+  apiKey?: string;
+  clearApiKey?: boolean;
+};
+
+const MAX_TUBESHELF_API_KEY_LENGTH = 512;
 
 const DEFAULT_SETTINGS: UserConnectorSettings = {
   newpipe: { enabled: false },
   invidious: { enabled: false, instance: '' },
-  tubeshelf: { enabled: false, endpoint: '' }
+  tubeshelf: { enabled: false, endpoint: '', hasApiKey: false }
 };
 
 type ConnectorRow = {
@@ -59,6 +72,30 @@ function normalizeInvidiousInstance(value: string) {
   }
   parsed.hash = '';
   return parsed.toString().replace(/\/$/, '');
+}
+
+function endpointOrigin(endpoint: string) {
+  try {
+    return endpoint ? new URL(endpoint).origin.toLowerCase() : '';
+  } catch {
+    return '';
+  }
+}
+
+function normalizeTubeShelfApiKey(value: string) {
+  const key = value.trim();
+  if (key.length > MAX_TUBESHELF_API_KEY_LENGTH || /\s/.test(key)) {
+    throw new Error('TubeShelf API key looks invalid. Paste it exactly as TubeShelf showed it.');
+  }
+  return key;
+}
+
+function readTubeShelfConfig(raw: string) {
+  const config = parseConfig(raw || '{}');
+  return {
+    endpoint: typeof config.endpoint === 'string' ? config.endpoint : '',
+    apiKey: typeof config.apiKey === 'string' ? config.apiKey.trim() : ''
+  };
 }
 
 function normalizeTubeShelfEndpoint(value: string) {
@@ -141,6 +178,7 @@ export async function getUserConnectorSettings(userId: string): Promise<UserConn
 
     if (connectorId === 'tubeshelf') {
       out.tubeshelf.enabled = enabled;
+      out.tubeshelf.hasApiKey = readTubeShelfConfig(row.config).apiKey.length > 0;
       if (typeof config.endpoint === 'string') {
         try {
           out.tubeshelf.endpoint = normalizeTubeShelfEndpoint(config.endpoint);
@@ -158,10 +196,17 @@ export async function getUserConnectorSettings(userId: string): Promise<UserConn
 
 export async function saveUserConnectorSettings(
   userId: string,
-  input: UserConnectorSettings
+  input: UserConnectorSettings,
+  apiKeyChange: TubeShelfApiKeyChange = {}
 ): Promise<UserConnectorSettings> {
   await ensureUserConnectorSchema();
   const db = await getAuthDb();
+
+  const existingRow = db.get(
+    `SELECT config FROM subrelay_user_connector_settings WHERE userId = ? AND connectorId = 'tubeshelf'`,
+    [userId]
+  ) as { config?: string } | undefined;
+  const existingTubeShelf = readTubeShelfConfig(existingRow?.config || '{}');
 
   const normalized: UserConnectorSettings = {
     newpipe: {
@@ -173,9 +218,26 @@ export async function saveUserConnectorSettings(
     },
     tubeshelf: {
       enabled: Boolean(input.tubeshelf?.enabled),
-      endpoint: normalizeTubeShelfEndpoint(input.tubeshelf?.endpoint || '')
+      endpoint: normalizeTubeShelfEndpoint(input.tubeshelf?.endpoint || ''),
+      hasApiKey: false
     }
   };
+
+  let tubeshelfApiKey = existingTubeShelf.apiKey;
+  const newApiKey = normalizeTubeShelfApiKey(apiKeyChange.apiKey || '');
+  if (newApiKey) {
+    tubeshelfApiKey = newApiKey;
+  } else if (apiKeyChange.clearApiKey) {
+    tubeshelfApiKey = '';
+  } else if (
+    tubeshelfApiKey &&
+    endpointOrigin(normalized.tubeshelf.endpoint) !== endpointOrigin(existingTubeShelf.endpoint)
+  ) {
+    // A key belongs to one TubeShelf instance; pointing the connector at a
+    // different host must not carry the old instance's key along.
+    tubeshelfApiKey = '';
+  }
+  normalized.tubeshelf.hasApiKey = tubeshelfApiKey.length > 0;
 
   const now = new Date().toISOString();
 
@@ -206,7 +268,16 @@ export async function saveUserConnectorSettings(
       ON CONFLICT(userId, connectorId)
       DO UPDATE SET enabled = excluded.enabled, config = excluded.config, updatedAt = excluded.updatedAt
     `,
-    [userId, boolToInt(normalized.tubeshelf.enabled), JSON.stringify({ endpoint: normalized.tubeshelf.endpoint }), now]
+    [
+      userId,
+      boolToInt(normalized.tubeshelf.enabled),
+      JSON.stringify(
+        tubeshelfApiKey
+          ? { endpoint: normalized.tubeshelf.endpoint, apiKey: tubeshelfApiKey }
+          : { endpoint: normalized.tubeshelf.endpoint }
+      ),
+      now
+    ]
   );
 
   return normalized;

@@ -1,6 +1,7 @@
 package httpapi
 
 import (
+	"context"
 	"database/sql"
 	"path/filepath"
 	"reflect"
@@ -315,5 +316,89 @@ func TestPerGroupExportOnlyContainsThatGroup(t *testing.T) {
 	}
 	if strings.Contains(string(body), "Cooking") || strings.Count(string(body), `text="Science"`) != 1 {
 		t.Errorf("per-group OPML should only have the Science folder:\n%s", body)
+	}
+}
+
+func TestAdditivePushKeepsRemoteListMembership(t *testing.T) {
+	local := []model.Subscription{
+		{ChannelID: "UCaaaaaaaaaaaaaaaaaaaaaa", Title: "Alpha", Groups: []string{"Tech"}},
+		{ChannelID: "UCbbbbbbbbbbbbbbbbbbbbbb", Title: "Bravo"},
+	}
+	remote := []model.Subscription{
+		{ChannelID: "UCbbbbbbbbbbbbbbbbbbbbbb", Title: "Bravo", Groups: []string{"Cooking"}},
+		{ChannelID: "UCcccccccccccccccccccccc", Title: "Charlie", Groups: []string{"Music"}},
+	}
+
+	got := groupsByChannel(mergeRemoteSnapshotForPush(local, remote, false))
+	if !reflect.DeepEqual(got["UCbbbbbbbbbbbbbbbbbbbbbb"], []string{"Cooking"}) {
+		t.Errorf("additive push dropped Bravo's TubeShelf list: %v", got["UCbbbbbbbbbbbbbbbbbbbbbb"])
+	}
+	if !reflect.DeepEqual(got["UCcccccccccccccccccccccc"], []string{"Music"}) || !reflect.DeepEqual(got["UCaaaaaaaaaaaaaaaaaaaaaa"], []string{"Tech"}) {
+		t.Errorf("additive push = %v", got)
+	}
+
+	pruned := groupsByChannel(mergeRemoteSnapshotForPush(local, remote, true))
+	if len(pruned) != 2 || len(pruned["UCbbbbbbbbbbbbbbbbbbbbbb"]) != 0 {
+		t.Errorf("prune push should mirror local groups exactly, got %v", pruned)
+	}
+}
+
+func TestTubeShelfEndpointCandidates(t *testing.T) {
+	got := tubeShelfEndpoints("https://tubeshelf.example/")
+	want := []string{
+		"https://tubeshelf.example/api/subscription-lists",
+		"https://tubeshelf.example",
+		"https://tubeshelf.example/subscriptions",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("bare instance URL candidates = %v", got)
+	}
+	got = tubeShelfEndpoints("https://tubeshelf.example/api/subscription-lists")
+	if got[0] != "https://tubeshelf.example/api/subscription-lists" || len(got) != 2 {
+		t.Errorf("explicit endpoint candidates = %v", got)
+	}
+}
+
+func TestTubeShelfAPIKeyOnlyForSavedEndpoint(t *testing.T) {
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "auth.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	auth := &apiAuthenticator{db: db}
+	ctx := context.Background()
+
+	// No table yet (nobody opened the connectors page): no key, no error.
+	if key, err := auth.tubeShelfAPIKeyFor(ctx, "u1", "https://ts.example"); err != nil || key != "" {
+		t.Fatalf("missing table: key=%q err=%v", key, err)
+	}
+
+	for _, stmt := range []string{
+		`CREATE TABLE subrelay_user_connector_settings (userId TEXT, connectorId TEXT, enabled INTEGER, config TEXT, updatedAt TEXT)`,
+		`INSERT INTO subrelay_user_connector_settings VALUES ('u1', 'tubeshelf', 1, '{"endpoint":"https://ts.example/","apiKey":"tsk_one"}', '')`,
+		`INSERT INTO subrelay_user_connector_settings VALUES ('u2', 'tubeshelf', 1, '{"endpoint":"https://ts.example","apiKey":"tsk_two"}', '')`,
+		`INSERT INTO subrelay_user_connector_settings VALUES ('u3', 'tubeshelf', 0, '{"endpoint":"https://other.example"}', '')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	cases := []struct{ user, endpoint, want string }{
+		{"u1", "https://ts.example", "tsk_one"},
+		{"u2", "https://ts.example", "tsk_two"},
+		{"u1", "https://evil.example", ""}, // never sent to another host
+		{"", "https://ts.example", ""},     // unknown caller
+		{"u3", "https://other.example", ""},
+	}
+	for _, tc := range cases {
+		if got, err := auth.tubeShelfAPIKeyFor(ctx, tc.user, tc.endpoint); err != nil || got != tc.want {
+			t.Errorf("tubeShelfAPIKeyFor(%q, %q) = %q, %v; want %q", tc.user, tc.endpoint, got, err, tc.want)
+		}
+	}
+
+	targets, err := auth.listEnabledTubeShelfEndpoints(ctx)
+	if err != nil || len(targets) != 2 {
+		t.Fatalf("scheduler targets = %+v, err %v (want both enabled users, keys kept separate)", targets, err)
 	}
 }

@@ -65,11 +65,19 @@ function isAllowedRelayRequest(method: string, path: string, isAdmin: boolean) {
   return false;
 }
 
-async function proxy(request: Request, path: string, search: string) {
+// Tells the backend which signed-in user a relayed request is for (e.g. to
+// use that user's stored TubeShelf API key). The backend only trusts it
+// together with the internal auth secret, and any client-supplied copy is
+// dropped below so a user can't claim to be someone else.
+const RELAY_USER_HEADER = 'x-subrelay-user-id';
+
+async function proxy(request: Request, path: string, search: string, userId: string) {
   const headers = new Headers(request.headers);
   headers.delete('host');
   headers.delete('connection');
   headers.delete('cookie');
+  headers.delete(RELAY_USER_HEADER);
+  headers.set(RELAY_USER_HEADER, userId);
 
   const internalHeaders = getInternalAPIProxyHeaders();
   for (const [name, value] of Object.entries(internalHeaders)) {
@@ -134,7 +142,7 @@ const handler: RequestHandler = async ({ request, params, url, locals }) => {
       { status: 403 }
     );
   }
-  return proxy(request, path, url.search);
+  return proxy(request, path, url.search, locals.user.id);
 };
 
 export const GET = handler;

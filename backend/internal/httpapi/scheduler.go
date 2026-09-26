@@ -84,7 +84,8 @@ func (s *Server) runScheduledTubeShelfSync(ctx context.Context) {
 
 	var firstErr error
 	synced := 0
-	for _, rawEndpoint := range endpoints {
+	for _, target := range endpoints {
+		rawEndpoint := target.Endpoint
 		// Re-validate (scheme, format, and the same SSRF-safety checks the
 		// interactive pull uses) rather than trusting the stored value
 		// as-is - it was normalized by the frontend, not re-checked here.
@@ -100,7 +101,7 @@ func (s *Server) runScheduledTubeShelfSync(ctx context.Context) {
 		// Automatic runs always merge additively - never replace - so an
 		// unattended sync can only add channels, never silently delete a
 		// user's subscriptions.
-		if _, err := s.pullTubeShelf(ctx, endpoint, false); err != nil {
+		if _, err := s.pullTubeShelf(ctx, endpoint, target.APIKey, false); err != nil {
 			log.Printf("[scheduler] tubeshelf pull failed for %s: %v", endpoint, err)
 			if firstErr == nil {
 				firstErr = err

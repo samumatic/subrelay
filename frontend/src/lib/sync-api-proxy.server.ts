@@ -25,6 +25,8 @@ export async function proxySyncAPI(event: RequestEvent, segment: 'sync' | 'impor
   headers.delete('connection');
   headers.delete('cookie');
   headers.delete('x-subrelay-internal-auth');
+  // Only meaningful alongside the internal secret, but never forward a caller's copy.
+  headers.delete('x-subrelay-user-id');
 
   const init: RequestInit & { duplex?: 'half' } = {
     method: request.method,

@@ -2,6 +2,7 @@ import { json } from '@sveltejs/kit';
 import {
   getUserConnectorSettings,
   saveUserConnectorSettings,
+  type TubeShelfApiKeyChange,
   type UserConnectorSettings
 } from '$lib/user-connectors.server';
 import {
@@ -21,6 +22,8 @@ type ConnectorPayload = {
   tubeshelf?: {
     enabled?: unknown;
     endpoint?: unknown;
+    apiKey?: unknown;
+    clearApiKey?: unknown;
   };
 };
 
@@ -63,7 +66,8 @@ export const PUT = async ({ locals, request }) => {
     },
     tubeshelf: {
       enabled: Boolean(payload.tubeshelf?.enabled),
-      endpoint: typeof payload.tubeshelf?.endpoint === 'string' ? payload.tubeshelf.endpoint : ''
+      endpoint: typeof payload.tubeshelf?.endpoint === 'string' ? payload.tubeshelf.endpoint : '',
+      hasApiKey: false
     }
   };
 
@@ -83,11 +87,19 @@ export const PUT = async ({ locals, request }) => {
       },
       tubeshelf: {
         enabled: availability.tubeshelf ? next.tubeshelf.enabled : current.tubeshelf.enabled,
-        endpoint: availability.tubeshelf ? next.tubeshelf.endpoint : current.tubeshelf.endpoint
+        endpoint: availability.tubeshelf ? next.tubeshelf.endpoint : current.tubeshelf.endpoint,
+        hasApiKey: current.tubeshelf.hasApiKey
       }
     };
 
-    const saved = await saveUserConnectorSettings(locals.user.id, merged);
+    const apiKeyChange: TubeShelfApiKeyChange = availability.tubeshelf
+      ? {
+          apiKey: typeof payload.tubeshelf?.apiKey === 'string' ? payload.tubeshelf.apiKey : '',
+          clearApiKey: payload.tubeshelf?.clearApiKey === true
+        }
+      : {};
+
+    const saved = await saveUserConnectorSettings(locals.user.id, merged, apiKeyChange);
     return json(responsePayload(saved, availability));
   } catch (error) {
     return json(

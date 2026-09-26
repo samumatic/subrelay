@@ -137,7 +137,13 @@ func (s *Server) handleTubeShelfPull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response, err := s.pullTubeShelf(r.Context(), endpoint, payload.Replace)
+	apiKey, err := s.auth.tubeShelfAPIKeyFor(r.Context(), requestUserID(r), endpoint)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load tubeshelf api key"})
+		return
+	}
+
+	response, err := s.pullTubeShelf(r.Context(), endpoint, apiKey, payload.Replace)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -150,8 +156,8 @@ func (s *Server) handleTubeShelfPull(w http.ResponseWriter, r *http.Request) {
 // canonical subscription list. It backs both the interactive pull handler and
 // the background scheduler, so behavior (additive merge unless replace is
 // requested) stays identical between a manual click and an automatic run.
-func (s *Server) pullTubeShelf(ctx context.Context, endpoint string, replace bool) (tubeShelfPullResponse, error) {
-	remoteResult, err := fetchTubeShelfSubscriptions(ctx, endpoint)
+func (s *Server) pullTubeShelf(ctx context.Context, endpoint, apiKey string, replace bool) (tubeShelfPullResponse, error) {
+	remoteResult, err := fetchTubeShelfSubscriptions(ctx, endpoint, apiKey)
 	if err != nil {
 		return tubeShelfPullResponse{}, err
 	}
@@ -225,13 +231,19 @@ func (s *Server) handleTubeShelfPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	apiKey, err := s.auth.tubeShelfAPIKeyFor(r.Context(), requestUserID(r), endpoint)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load tubeshelf api key"})
+		return
+	}
+
 	localSubscriptions, err := s.store.ListSubscriptions(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load local subscriptions"})
 		return
 	}
 
-	remoteResult, err := fetchTubeShelfSubscriptions(r.Context(), endpoint)
+	remoteResult, err := fetchTubeShelfSubscriptions(r.Context(), endpoint, apiKey)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -256,7 +268,7 @@ func (s *Server) handleTubeShelfPush(w http.ResponseWriter, r *http.Request) {
 	}
 
 	nextRemote := mergeRemoteSnapshotForPush(localSubscriptions, remoteResult.Subscriptions, payload.Prune)
-	upstreamRequest, err := sendTubeShelfSubscriptions(r.Context(), endpoint, nextRemote)
+	upstreamRequest, err := sendTubeShelfSubscriptions(r.Context(), remoteResult.Endpoint, apiKey, nextRemote)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
@@ -299,7 +311,7 @@ func resolveTubeShelfEndpoint(requestEndpoint, settingsEndpoint string) (string,
 	return strings.TrimRight(endpoint, "/"), nil
 }
 
-func fetchTubeShelfSubscriptions(ctx context.Context, endpoint string) (tubeShelfFetchResult, error) {
+func fetchTubeShelfSubscriptions(ctx context.Context, endpoint, apiKey string) (tubeShelfFetchResult, error) {
 	var lastErr error
 	for _, target := range tubeShelfEndpoints(endpoint) {
 		req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
@@ -309,6 +321,7 @@ func fetchTubeShelfSubscriptions(ctx context.Context, endpoint string) (tubeShel
 		}
 		req.Header.Set("Accept", "application/json")
 		req.Header.Set("User-Agent", "subrelay/1.0")
+		setTubeShelfAuth(req, apiKey)
 
 		resp, err := tubeShelfHTTPClient.Do(req)
 		if err != nil {
@@ -324,11 +337,7 @@ func fetchTubeShelfSubscriptions(ctx context.Context, endpoint string) (tubeShel
 		}
 
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			message := strings.TrimSpace(string(body))
-			if message == "" {
-				message = resp.Status
-			}
-			lastErr = fmt.Errorf("tubeshelf rejected subscription fetch (%d): %s", resp.StatusCode, message)
+			lastErr = tubeShelfHTTPError("subscription fetch", resp.StatusCode, resp.Status, body, apiKey)
 			continue
 		}
 
@@ -571,12 +580,19 @@ func mergeRemoteSnapshotForPush(local, remote []model.Subscription, prune bool) 
 			continue
 		}
 		seen[key] = true
+		// Additive push: keep the TubeShelf lists a channel is already in,
+		// even if SubRelay hasn't pulled that grouping yet. (Prune mode
+		// returned above and mirrors local groups exactly.)
+		groups := sub.Groups
+		if remoteSub, ok := remoteMap[key]; ok {
+			groups = unionGroups(sub.Groups, remoteSub.Groups)
+		}
 		merged = append(merged, model.Subscription{
 			ID:        sub.ID,
 			Title:     sub.Title,
 			ChannelID: sub.ChannelID,
 			Source:    sub.Source,
-			Groups:    sub.Groups,
+			Groups:    groups,
 			UpdatedAt: time.Now().UTC(),
 		})
 	}
@@ -618,7 +634,7 @@ func normalizePushSubscriptions(subs []model.Subscription) []model.Subscription 
 	return out
 }
 
-func sendTubeShelfSubscriptions(ctx context.Context, endpoint string, subscriptions []model.Subscription) (string, error) {
+func sendTubeShelfSubscriptions(ctx context.Context, endpoint, apiKey string, subscriptions []model.Subscription) (string, error) {
 	payload := make([]map[string]any, 0, len(subscriptions))
 	for _, sub := range subscriptions {
 		payload = append(payload, map[string]any{
@@ -662,6 +678,7 @@ func sendTubeShelfSubscriptions(ctx context.Context, endpoint string, subscripti
 			req.Header.Set("Accept", "application/json")
 			req.Header.Set("Content-Type", "application/json")
 			req.Header.Set("User-Agent", "subrelay/1.0")
+			setTubeShelfAuth(req, apiKey)
 
 			resp, err := tubeShelfHTTPClient.Do(req)
 			if err != nil {
@@ -676,11 +693,7 @@ func sendTubeShelfSubscriptions(ctx context.Context, endpoint string, subscripti
 				return fmt.Sprintf("%s %s", next.method, target), nil
 			}
 
-			message := strings.TrimSpace(string(body))
-			if message == "" {
-				message = resp.Status
-			}
-			lastErr = fmt.Errorf("tubeshelf rejected sync (%s, %d): %s", next.label, resp.StatusCode, message)
+			lastErr = tubeShelfHTTPError("sync ("+next.label+")", resp.StatusCode, resp.Status, body, apiKey)
 		}
 	}
 
@@ -690,13 +703,43 @@ func sendTubeShelfSubscriptions(ctx context.Context, endpoint string, subscripti
 	return "", lastErr
 }
 
+func setTubeShelfAuth(req *http.Request, apiKey string) {
+	if apiKey = strings.TrimSpace(apiKey); apiKey != "" {
+		req.Header.Set("Authorization", "Bearer "+apiKey)
+	}
+}
+
+func tubeShelfHTTPError(action string, statusCode int, status string, body []byte, apiKey string) error {
+	message := strings.TrimSpace(string(body))
+	if len(message) > 300 {
+		message = message[:300] + "..."
+	}
+	if message == "" {
+		message = status
+	}
+	switch {
+	case statusCode == http.StatusUnauthorized && apiKey == "":
+		message += " - add a TubeShelf API key (TubeShelf: Account Settings > API Keys) to this connector"
+	case statusCode == http.StatusUnauthorized:
+		message += " - the saved TubeShelf API key was rejected; it may have been revoked"
+	}
+	return fmt.Errorf("tubeshelf rejected %s (%d): %s", action, statusCode, message)
+}
+
 func tubeShelfEndpoints(endpoint string) []string {
 	trimmed := strings.TrimRight(strings.TrimSpace(endpoint), "/")
 	if trimmed == "" {
 		return nil
 	}
 
-	candidates := []string{trimmed}
+	candidates := make([]string, 0, 3)
+	// A bare instance URL (https://tubeshelf.example) most likely means a
+	// real TubeShelf, whose list-aware API is /api/subscription-lists - try
+	// that first so its lists come through as SubRelay channel groups.
+	if parsed, err := url.Parse(trimmed); err == nil && strings.Trim(parsed.Path, "/") == "" {
+		candidates = append(candidates, trimmed+"/api/subscription-lists")
+	}
+	candidates = append(candidates, trimmed)
 	if !strings.HasSuffix(strings.ToLower(trimmed), "/subscriptions") {
 		candidates = append(candidates, trimmed+"/subscriptions")
 	}
