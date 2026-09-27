@@ -16,7 +16,7 @@ type Store struct {
 	versions      []model.SubscriptionVersion
 	nextVersionID int64
 	settings      model.AppSettings
-	watched       map[string]model.WatchedVideo
+	watched       map[string]struct{}
 }
 
 func New() *Store {
@@ -136,48 +136,32 @@ func cloneSubscriptions(in []model.Subscription) []model.Subscription {
 	return out
 }
 
-func (s *Store) ListWatchedVideos(_ context.Context) ([]model.WatchedVideo, error) {
+func (s *Store) ListWatchedVideoIDs(_ context.Context) ([]string, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	out := make([]model.WatchedVideo, 0, len(s.watched))
-	for _, video := range s.watched {
-		out = append(out, video)
+	out := make([]string, 0, len(s.watched))
+	for id := range s.watched {
+		out = append(out, id)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if !out[i].WatchedAt.Equal(out[j].WatchedAt) {
-			return out[i].WatchedAt.After(out[j].WatchedAt)
-		}
-		return out[i].VideoID < out[j].VideoID
-	})
+	sort.Strings(out)
 	return out, nil
 }
 
-func (s *Store) MergeWatchedVideos(_ context.Context, videos []model.WatchedVideo) (int, error) {
+func (s *Store) AddWatchedVideoIDs(_ context.Context, videoIDs []string, _ string) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	if s.watched == nil {
-		s.watched = make(map[string]model.WatchedVideo)
+		s.watched = make(map[string]struct{})
 	}
 	added := 0
-	for _, video := range videos {
-		existing, ok := s.watched[video.VideoID]
-		if !ok {
-			s.watched[video.VideoID] = video
-			added++
+	for _, id := range videoIDs {
+		if _, ok := s.watched[id]; ok {
 			continue
 		}
-		if !video.WatchedAt.IsZero() && (existing.WatchedAt.IsZero() || video.WatchedAt.Before(existing.WatchedAt)) {
-			existing.WatchedAt = video.WatchedAt
-		}
-		if existing.Title == "" {
-			existing.Title = video.Title
-		}
-		if existing.ChannelID == "" {
-			existing.ChannelID = video.ChannelID
-		}
-		s.watched[video.VideoID] = existing
+		s.watched[id] = struct{}{}
+		added++
 	}
 	return added, nil
 }

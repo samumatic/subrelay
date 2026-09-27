@@ -53,8 +53,7 @@ func (s *Server) handleSyncCapabilities(w http.ResponseWriter, r *http.Request) 
 		"watched": map[string]any{
 			"endpoint": "/api/sync/watched",
 			"methods":  []string{"GET", "POST"},
-			"behavior": "additive (videos are only ever added; earliest watchedAt wins)",
-			"filters":  []string{"since"},
+			"behavior": "grow-only set of video ids; timestamps are neither stored from input nor returned",
 		},
 		"fileImports": map[string]any{
 			"endpoint": "/api/imports/auto",

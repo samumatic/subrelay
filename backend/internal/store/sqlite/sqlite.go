@@ -64,14 +64,14 @@ func (s *Store) initSchema(ctx context.Context) error {
 			subscription_count INTEGER NOT NULL DEFAULT 0,
 			subscriptions_json TEXT NOT NULL
 		);`,
-		`CREATE TABLE IF NOT EXISTS subrelay_watched_videos (
+		// Watched state is just which videos were watched. first_seen_at and
+		// source are local bookkeeping (when/where SubRelay first learned of
+		// it) and are never synced.
+		`CREATE TABLE IF NOT EXISTS subrelay_watched (
 			video_id TEXT PRIMARY KEY,
-			watched_at TEXT NOT NULL,
-			title TEXT NOT NULL DEFAULT '',
-			channel_id TEXT NOT NULL DEFAULT '',
+			first_seen_at TEXT NOT NULL,
 			source TEXT NOT NULL DEFAULT ''
 		);`,
-		`CREATE INDEX IF NOT EXISTS idx_subrelay_watched_videos_watched_at ON subrelay_watched_videos(watched_at);`,
 		`CREATE TABLE IF NOT EXISTS subrelay_settings (
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			base_url TEXT NOT NULL DEFAULT '',
@@ -121,6 +121,10 @@ func (s *Store) initSchema(ctx context.Context) error {
 
 	if _, err := s.db.ExecContext(ctx, `ALTER TABLE subrelay_subscriptions ADD COLUMN groups_json TEXT NOT NULL DEFAULT '[]'`); err != nil && !isDuplicateColumnErr(err) {
 		return fmt.Errorf("failed to migrate subrelay_subscriptions: %w", err)
+	}
+
+	if err := s.migrateLegacyWatchedTable(ctx); err != nil {
+		return err
 	}
 
 	if err := s.ensureInitialSubscriptionVersion(ctx); err != nil {
@@ -516,33 +520,51 @@ func isDuplicateColumnErr(err error) bool {
 	return strings.Contains(strings.ToLower(err.Error()), "duplicate column name")
 }
 
-// watchedTimeLayout is fixed-width UTC so stored times sort (and min())
-// chronologically as plain text; RFC3339Nano trims trailing zeros and doesn't.
-const watchedTimeLayout = "2006-01-02T15:04:05.000000000Z"
-
-func (s *Store) ListWatchedVideos(ctx context.Context) ([]model.WatchedVideo, error) {
-	rows, err := s.db.QueryContext(
+// migrateLegacyWatchedTable moves watched videos from the short-lived
+// timestamped table (subrelay_watched_videos) into subrelay_watched, keeping
+// only the video ids, then drops it.
+func (s *Store) migrateLegacyWatchedTable(ctx context.Context) error {
+	var exists int
+	if err := s.db.QueryRowContext(
 		ctx,
-		`SELECT video_id, watched_at, title, channel_id, source
-		 FROM subrelay_watched_videos
-		 ORDER BY watched_at DESC, video_id`,
-	)
+		`SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'subrelay_watched_videos'`,
+	).Scan(&exists); err != nil {
+		return fmt.Errorf("failed to inspect watched tables: %w", err)
+	}
+	if exists == 0 {
+		return nil
+	}
+
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to migrate watched videos: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO subrelay_watched (video_id, first_seen_at, source)
+		SELECT video_id, watched_at, source FROM subrelay_watched_videos`); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("failed to migrate watched videos: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, `DROP TABLE subrelay_watched_videos`); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("failed to drop legacy watched table: %w", err)
+	}
+	return tx.Commit()
+}
+
+func (s *Store) ListWatchedVideoIDs(ctx context.Context) ([]string, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT video_id FROM subrelay_watched ORDER BY video_id`)
 	if err != nil {
 		return nil, fmt.Errorf("failed to list watched videos: %w", err)
 	}
 	defer rows.Close()
 
-	out := make([]model.WatchedVideo, 0)
+	out := make([]string, 0)
 	for rows.Next() {
-		var video model.WatchedVideo
-		var watchedAt string
-		if err := rows.Scan(&video.VideoID, &watchedAt, &video.Title, &video.ChannelID, &video.Source); err != nil {
+		var id string
+		if err := rows.Scan(&id); err != nil {
 			return nil, fmt.Errorf("failed to parse watched videos: %w", err)
 		}
-		if parsed, err := time.Parse(time.RFC3339Nano, watchedAt); err == nil {
-			video.WatchedAt = parsed
-		}
-		out = append(out, video)
+		out = append(out, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("failed to read watched videos: %w", err)
@@ -550,24 +572,17 @@ func (s *Store) ListWatchedVideos(ctx context.Context) ([]model.WatchedVideo, er
 	return out, nil
 }
 
-func (s *Store) MergeWatchedVideos(ctx context.Context, videos []model.WatchedVideo) (int, error) {
-	if len(videos) == 0 {
+func (s *Store) AddWatchedVideoIDs(ctx context.Context, videoIDs []string, source string) (int, error) {
+	if len(videoIDs) == 0 {
 		return 0, nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return 0, fmt.Errorf("failed to begin watched transaction: %w", err)
 	}
-
-	// watchedTimeLayout sorts lexically, so min() keeps the earliest time.
 	stmt, err := tx.PrepareContext(
 		ctx,
-		`INSERT INTO subrelay_watched_videos (video_id, watched_at, title, channel_id, source)
-		 VALUES (?, ?, ?, ?, ?)
-		 ON CONFLICT(video_id) DO UPDATE SET
-			watched_at = min(watched_at, excluded.watched_at),
-			title = CASE WHEN title = '' THEN excluded.title ELSE title END,
-			channel_id = CASE WHEN channel_id = '' THEN excluded.channel_id ELSE channel_id END`,
+		`INSERT OR IGNORE INTO subrelay_watched (video_id, first_seen_at, source) VALUES (?, ?, ?)`,
 	)
 	if err != nil {
 		_ = tx.Rollback()
@@ -575,37 +590,20 @@ func (s *Store) MergeWatchedVideos(ctx context.Context, videos []model.WatchedVi
 	}
 	defer stmt.Close()
 
-	var before int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM subrelay_watched_videos`).Scan(&before); err != nil {
-		_ = tx.Rollback()
-		return 0, fmt.Errorf("failed to count watched videos: %w", err)
-	}
-
-	for _, video := range videos {
-		watchedAt := video.WatchedAt
-		if watchedAt.IsZero() {
-			watchedAt = time.Now()
-		}
-		if _, err := stmt.ExecContext(
-			ctx,
-			video.VideoID,
-			watchedAt.UTC().Format(watchedTimeLayout),
-			video.Title,
-			video.ChannelID,
-			video.Source,
-		); err != nil {
+	now := time.Now().UTC().Format(time.RFC3339)
+	added := 0
+	for _, id := range videoIDs {
+		result, err := stmt.ExecContext(ctx, id, now, source)
+		if err != nil {
 			_ = tx.Rollback()
 			return 0, fmt.Errorf("failed to save watched videos: %w", err)
 		}
-	}
-
-	var after int
-	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM subrelay_watched_videos`).Scan(&after); err != nil {
-		_ = tx.Rollback()
-		return 0, fmt.Errorf("failed to count watched videos: %w", err)
+		if n, err := result.RowsAffected(); err == nil {
+			added += int(n)
+		}
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("failed to commit watched videos: %w", err)
 	}
-	return after - before, nil
+	return added, nil
 }

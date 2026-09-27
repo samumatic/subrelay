@@ -19,16 +19,6 @@ type Subscription struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
-// WatchedVideo records that the user watched a YouTube video, on any synced
-// app. Watched state only ever accumulates: nothing is un-watched by a sync.
-type WatchedVideo struct {
-	VideoID   string    `json:"videoId"`
-	WatchedAt time.Time `json:"watchedAt"`
-	Title     string    `json:"title,omitempty"`
-	ChannelID string    `json:"channelId,omitempty"`
-	Source    string    `json:"source,omitempty"`
-}
-
 type SubscriptionVersionSummary struct {
 	ID                int64     `json:"id"`
 	CreatedAt         time.Time `json:"createdAt"`

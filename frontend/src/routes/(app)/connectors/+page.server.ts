@@ -13,6 +13,13 @@ export type TubeShelfSchedulerStatus = {
   lastSyncStatus?: string;
   lastSyncError?: string;
   nextSyncAt?: string;
+  watchedCount?: number;
+  lastWatchedSync?: {
+    at: string;
+    status: 'ok' | 'error';
+    error?: string;
+    summary?: { remote: number; pulledNew: number; pushed: number; pushedNew: number; total: number };
+  };
 };
 
 export type InvidiousSchedulerStatus = {

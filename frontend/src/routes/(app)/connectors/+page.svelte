@@ -110,6 +110,17 @@
     return minutes < 0 ? `${unit} ago` : `in ${unit}`;
   };
 
+  $: tubeshelfWatchedHint = (() => {
+    const last = tubeshelfScheduler?.lastWatchedSync;
+    const count = tubeshelfScheduler?.watchedCount ?? 0;
+    const total = `${count} video${count === 1 ? '' : 's'} marked watched`;
+    if (!last) return total;
+    if (last.status === 'error') {
+      return `${total}. Last watched sync ${formatRelativeTime(last.at)} failed and will be retried: ${last.error}`;
+    }
+    return `${total}. Last watched sync ${formatRelativeTime(last.at)}: ${last.summary?.pulledNew ?? 0} new from TubeShelf, ${last.summary?.pushed ?? 0} sent to it.`;
+  })();
+
   $: tubeshelfAutoSyncHint = (() => {
     if (!tubeshelfScheduler?.enabled) return '';
     if (tubeshelfScheduler.scheduledUserCount === 0) {
@@ -754,7 +765,12 @@
           <label class="toggle">
             <div>
               <strong>Sync watched videos</strong>
-              <small>Pull and push which videos you've watched, along with subscriptions. Only ever adds - nothing gets un-watched.</small>
+              <small>
+                Keep which videos you've watched in step, both ways, on every pull, push, and automatic
+                sync. Only the watched state syncs (no timestamps), and it only ever adds - nothing
+                gets un-watched. Failed syncs are retried and caught up automatically.
+              </small>
+              {#if tubeshelfWatchedHint}<small class="watched-status" class:is-error={tubeshelfScheduler?.lastWatchedSync?.status === 'error'}>{tubeshelfWatchedHint}</small>{/if}
             </div>
             <input type="checkbox" bind:checked={connectorConfig.tubeshelf.syncWatched} />
           </label>
@@ -811,7 +827,7 @@
         <div class="list-item">
           <div class="list-item__meta">
             <strong>Watched videos</strong>
-            <small>{pullResult.watched.received} received · {pullResult.watched.added} new</small>
+            <small>{pullResult.watched.pulledNew} new from TubeShelf · {pullResult.watched.pushed} sent to TubeShelf · {pullResult.watched.total} total</small>
           </div>
         </div>
       {/if}
@@ -842,7 +858,7 @@
         <div class="list-item">
           <div class="list-item__meta">
             <strong>Watched videos</strong>
-            <small>{pushResult.watched.received} sent · {pushResult.watched.added} new on TubeShelf</small>
+            <small>{pushResult.watched.pulledNew} new from TubeShelf · {pushResult.watched.pushed} sent to TubeShelf · {pushResult.watched.total} total</small>
           </div>
         </div>
       {/if}
@@ -863,5 +879,15 @@
   .api-key-row input {
     flex: 1 1 220px;
     min-width: 0;
+  }
+
+  .watched-status {
+    display: block;
+    margin-top: 4px;
+    opacity: 0.85;
+  }
+
+  .watched-status.is-error {
+    color: var(--danger, #e5484d);
   }
 </style>

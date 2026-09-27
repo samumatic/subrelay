@@ -334,21 +334,24 @@ Typical response fields:
 
 ### Watched videos: `GET` / `POST /api/sync/watched`
 
-SubRelay also keeps one canonical set of watched YouTube videos, synced with TubeShelf by its connector (and by TubeShelf's own "Sync with SubRelay" option). Watched state only accumulates: syncs add videos and never un-watch anything.
+SubRelay keeps one canonical set of watched YouTube videos. **Only the watched state is synced - which videos are watched - never timestamps, titles, or progress.** The set only grows: syncs add videos and never un-watch anything. Because merging sets is order-independent and idempotent, syncs can be repeated, interrupted, or overlap and still converge.
 
 ```bash
-# Read (any API key). Optional: ?since=2026-09-01T00:00:00Z
+# Read (any API key)
 curl -s "$SUBRELAY_URL/api/sync/watched" -H "Authorization: Bearer $SUBRELAY_API_KEY"
+# => {"status": "ok", "count": 2, "videoIds": ["aaaaaaaaaaa", "dQw4w9WgXcQ"], ...}
 
 # Add (admin API key)
 curl -s -X POST "$SUBRELAY_URL/api/sync/watched?source=myapp" \
   -H "Authorization: Bearer $SUBRELAY_ADMIN_API_KEY" -H "Content-Type: application/json" \
-  -d '{"watched": ["dQw4w9WgXcQ", {"videoId": "aaaaaaaaaaa", "watchedAt": "2026-09-01T10:00:00Z"}]}'
+  -d '{"videoIds": ["dQw4w9WgXcQ", "https://youtu.be/aaaaaaaaaaa"]}'
+# => {"status": "synced", "received": 2, "added": 1, "total": 1234}
 ```
 
-- `POST` accepts an array or an object with `watched` / `videos` / `history` / `watchedVideos`. Items are video IDs, YouTube URLs (watch, youtu.be, shorts, embed, live), or objects with `videoId` (or `video_id` / `id` / `url`), optional `watchedAt` (RFC3339, or a Unix timestamp in seconds or milliseconds), `title`, and `channelId`.
-- For a video SubRelay already has, it keeps the earliest `watchedAt` and fills in a missing title/channel.
-- Response: `{"status": "synced", "received": 2, "added": 1, "total": 1234}`.
+- `POST` accepts an array or an object with `videoIds` (or `watched` / `videos` / `history` / `watchedVideos`). Items are video ids, YouTube URLs (watch, youtu.be, shorts, embed, live), or objects with `videoId` (or `video_id` / `id` / `url`). Any other fields, timestamps included, are ignored.
+- Re-sending videos SubRelay already has is harmless; `added` counts only new ones.
+
+**TubeShelf:** the TubeShelf connector syncs watched state both ways on every pull, push, and scheduled sync (toggle "Sync watched videos"). Each run pulls TubeShelf's set, adds what's new, and pushes only what TubeShelf is missing, in chunks of 1000, retrying transient failures (network errors, timeouts, 408/429/5xx) with backoff. A run that fails partway is completed by the next one. TubeShelf also syncs watched state with SubRelay on its own every time its feed refreshes.
 
 ### 4) `POST /api/imports/auto` (File Upload Imports)
 

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"path/filepath"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/samumatic/subrelay/backend/internal/model"
@@ -19,6 +20,11 @@ type Server struct {
 
 	schedulerMu     sync.Mutex
 	schedulerStatus map[string]syncRunStatus
+
+	// watchedSyncLocks serializes watched syncs per TubeShelf endpoint, so a
+	// manual pull and a scheduled run never interleave for the same target.
+	watchedSyncLocks sync.Map // endpoint -> *sync.Mutex
+	lastWatchedSync  atomic.Pointer[watchedSyncStatus]
 }
 
 type Config struct {

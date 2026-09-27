@@ -30,6 +30,11 @@ type tubeShelfStatusResponse struct {
 	LastSyncStatus     string     `json:"lastSyncStatus,omitempty"`
 	LastSyncError      string     `json:"lastSyncError,omitempty"`
 	NextSyncAt         *time.Time `json:"nextSyncAt,omitempty"`
+	// WatchedCount is how many videos SubRelay has marked watched.
+	WatchedCount int `json:"watchedCount"`
+	// LastWatchedSync is the outcome of the most recent watched sync with
+	// any TubeShelf (manual or scheduled), if one ran since startup.
+	LastWatchedSync *watchedSyncStatus `json:"lastWatchedSync,omitempty"`
 }
 
 type tubeShelfPullResponse struct {
@@ -43,14 +48,6 @@ type tubeShelfPullResponse struct {
 	UpdatedAt           time.Time                `json:"updatedAt"`
 	Sample              []model.Subscription     `json:"sample,omitempty"`
 	Watched             *tubeShelfWatchedSummary `json:"watched,omitempty"`
-}
-
-// tubeShelfWatchedSummary reports the watched-videos half of a pull/push.
-type tubeShelfWatchedSummary struct {
-	// Received is how many watched videos came from the sending side.
-	Received int `json:"received"`
-	// Added is how many of them were new on the receiving side.
-	Added int `json:"added"`
 }
 
 type tubeShelfPushResponse struct {
@@ -116,6 +113,11 @@ func (s *Server) handleTubeShelfStatus(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	if watched, err := s.store.ListWatchedVideoIDs(r.Context()); err == nil {
+		response.WatchedCount = len(watched)
+	}
+	response.LastWatchedSync = s.lastWatchedSync.Load()
+
 	writeJSON(w, http.StatusOK, response)
 }
 
@@ -153,10 +155,18 @@ func (s *Server) handleTubeShelfPull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	response, err := s.pullTubeShelf(r.Context(), endpoint, userConfig.APIKey, payload.Replace, userConfig.SyncWatched)
+	// Watched state syncs on its own, before and regardless of the
+	// subscription pull, so a problem with one never blocks the other.
+	watched, watchedErr := s.syncTubeShelfWatchedIfEnabled(r.Context(), endpoint, userConfig)
+
+	response, err := s.pullTubeShelf(r.Context(), endpoint, userConfig.APIKey, payload.Replace)
 	if err != nil {
 		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
 		return
+	}
+	response.Watched = watched
+	if watchedErr != nil {
+		response.Warnings = append(response.Warnings, "watched videos: "+watchedErr.Error())
 	}
 
 	writeJSON(w, http.StatusOK, response)
@@ -166,7 +176,7 @@ func (s *Server) handleTubeShelfPull(w http.ResponseWriter, r *http.Request) {
 // canonical subscription list. It backs both the interactive pull handler and
 // the background scheduler, so behavior (additive merge unless replace is
 // requested) stays identical between a manual click and an automatic run.
-func (s *Server) pullTubeShelf(ctx context.Context, endpoint, apiKey string, replace, syncWatched bool) (tubeShelfPullResponse, error) {
+func (s *Server) pullTubeShelf(ctx context.Context, endpoint, apiKey string, replace bool) (tubeShelfPullResponse, error) {
 	remoteResult, err := fetchTubeShelfSubscriptions(ctx, endpoint, apiKey)
 	if err != nil {
 		return tubeShelfPullResponse{}, err
@@ -210,19 +220,6 @@ func (s *Server) pullTubeShelf(ctx context.Context, endpoint, apiKey string, rep
 		)
 	}
 
-	// Watched videos are best-effort: subscriptions already synced, so a
-	// TubeShelf without /api/watched (or a failure here) is a warning only.
-	if syncWatched {
-		remoteWatched, err := fetchTubeShelfWatched(ctx, endpoint, apiKey)
-		if err != nil {
-			response.Warnings = append(response.Warnings, "watched videos not synced: "+err.Error())
-		} else if added, err := s.store.MergeWatchedVideos(ctx, remoteWatched); err != nil {
-			response.Warnings = append(response.Warnings, "watched videos not saved: "+err.Error())
-		} else {
-			response.Watched = &tubeShelfWatchedSummary{Received: len(remoteWatched), Added: added}
-		}
-	}
-
 	return response, nil
 }
 
@@ -260,6 +257,10 @@ func (s *Server) handleTubeShelfPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	apiKey := userConfig.APIKey
+
+	// Watched state syncs on its own, before and regardless of the
+	// subscription push (see handleTubeShelfPull).
+	watched, watchedErr := s.syncTubeShelfWatchedIfEnabled(r.Context(), endpoint, userConfig)
 
 	localSubscriptions, err := s.store.ListSubscriptions(r.Context())
 	if err != nil {
@@ -312,18 +313,9 @@ func (s *Server) handleTubeShelfPush(w http.ResponseWriter, r *http.Request) {
 		UpstreamRequest: upstreamRequest,
 	}
 
-	if userConfig.SyncWatched {
-		localWatched, err := s.store.ListWatchedVideos(r.Context())
-		if err != nil {
-			response.Warnings = append(response.Warnings, "watched videos not synced: failed to load local watched videos")
-		} else if len(localWatched) > 0 {
-			added, err := sendTubeShelfWatched(r.Context(), endpoint, apiKey, localWatched)
-			if err != nil {
-				response.Warnings = append(response.Warnings, "watched videos not synced: "+err.Error())
-			} else {
-				response.Watched = &tubeShelfWatchedSummary{Received: len(localWatched), Added: added}
-			}
-		}
+	response.Watched = watched
+	if watchedErr != nil {
+		response.Warnings = append(response.Warnings, "watched videos: "+watchedErr.Error())
 	}
 
 	writeJSON(w, http.StatusOK, response)
@@ -747,6 +739,15 @@ func setTubeShelfAuth(req *http.Request, apiKey string) {
 	}
 }
 
+// tubeShelfStatusError is a non-2xx answer from TubeShelf. Its status code
+// decides whether a retry could help (see isRetryableTubeShelfError).
+type tubeShelfStatusError struct {
+	StatusCode int
+	msg        string
+}
+
+func (e *tubeShelfStatusError) Error() string { return e.msg }
+
 func tubeShelfHTTPError(action string, statusCode int, status string, body []byte, apiKey string) error {
 	message := strings.TrimSpace(string(body))
 	if len(message) > 300 {
@@ -761,7 +762,10 @@ func tubeShelfHTTPError(action string, statusCode int, status string, body []byt
 	case statusCode == http.StatusUnauthorized:
 		message += " - the saved TubeShelf API key was rejected; it may have been revoked"
 	}
-	return fmt.Errorf("tubeshelf rejected %s (%d): %s", action, statusCode, message)
+	return &tubeShelfStatusError{
+		StatusCode: statusCode,
+		msg:        fmt.Sprintf("tubeshelf rejected %s (%d): %s", action, statusCode, message),
+	}
 }
 
 func tubeShelfEndpoints(endpoint string) []string {
@@ -805,85 +809,4 @@ func tubeShelfBaseURL(endpoint string) string {
 		return strings.TrimSuffix(trimmed, "/api")
 	}
 	return trimmed
-}
-
-// fetchTubeShelfWatched reads the user's watched videos from TubeShelf's
-// GET /api/watched.
-func fetchTubeShelfWatched(ctx context.Context, endpoint, apiKey string) ([]model.WatchedVideo, error) {
-	target := tubeShelfBaseURL(endpoint) + "/api/watched"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("User-Agent", "subrelay/1.0")
-	setTubeShelfAuth(req, apiKey)
-
-	resp, err := tubeShelfHTTPClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("failed to reach tubeshelf watched endpoint")
-	}
-	body, readErr := io.ReadAll(io.LimitReader(resp.Body, maxSyncAPIPayloadSize))
-	resp.Body.Close()
-	if readErr != nil {
-		return nil, fmt.Errorf("failed to read tubeshelf watched response")
-	}
-	if resp.StatusCode == http.StatusNotFound {
-		return nil, fmt.Errorf("this TubeShelf version has no watched-videos API (update TubeShelf)")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return nil, tubeShelfHTTPError("watched fetch", resp.StatusCode, resp.Status, body, apiKey)
-	}
-
-	videos, _, err := parseWatchedPayload(body, "tubeshelf")
-	if err != nil {
-		return nil, fmt.Errorf("tubeshelf returned an unexpected watched-videos response")
-	}
-	return videos, nil
-}
-
-// sendTubeShelfWatched adds SubRelay's watched videos to TubeShelf with
-// PUT /api/watched (additive on TubeShelf's side) and returns how many were new.
-func sendTubeShelfWatched(ctx context.Context, endpoint, apiKey string, videos []model.WatchedVideo) (int, error) {
-	items := make([]map[string]any, 0, len(videos))
-	for _, video := range videos {
-		item := map[string]any{"videoId": video.VideoID}
-		if !video.WatchedAt.IsZero() {
-			item["watchedAt"] = video.WatchedAt.UTC().Format(time.RFC3339)
-		}
-		items = append(items, item)
-	}
-	payload, err := json.Marshal(map[string]any{"watched": items})
-	if err != nil {
-		return 0, fmt.Errorf("failed to prepare watched payload")
-	}
-
-	target := tubeShelfBaseURL(endpoint) + "/api/watched"
-	req, err := http.NewRequestWithContext(ctx, http.MethodPut, target, bytes.NewReader(payload))
-	if err != nil {
-		return 0, err
-	}
-	req.Header.Set("Accept", "application/json")
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("User-Agent", "subrelay/1.0")
-	setTubeShelfAuth(req, apiKey)
-
-	resp, err := tubeShelfHTTPClient.Do(req)
-	if err != nil {
-		return 0, fmt.Errorf("failed to reach tubeshelf watched endpoint")
-	}
-	body, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	resp.Body.Close()
-	if resp.StatusCode == http.StatusNotFound {
-		return 0, fmt.Errorf("this TubeShelf version has no watched-videos API (update TubeShelf)")
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return 0, tubeShelfHTTPError("watched sync", resp.StatusCode, resp.Status, body, apiKey)
-	}
-
-	var result struct {
-		Added int `json:"added"`
-	}
-	_ = json.Unmarshal(body, &result)
-	return result.Added, nil
 }
