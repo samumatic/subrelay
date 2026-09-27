@@ -332,6 +332,24 @@ Typical response fields:
 - `updated[]` (`{ before, after }`)
 - `unchangedSample[]` (sample up to 20)
 
+### Watched videos: `GET` / `POST /api/sync/watched`
+
+SubRelay also keeps one canonical set of watched YouTube videos, synced with TubeShelf by its connector (and by TubeShelf's own "Sync with SubRelay" option). Watched state only accumulates: syncs add videos and never un-watch anything.
+
+```bash
+# Read (any API key). Optional: ?since=2026-09-01T00:00:00Z
+curl -s "$SUBRELAY_URL/api/sync/watched" -H "Authorization: Bearer $SUBRELAY_API_KEY"
+
+# Add (admin API key)
+curl -s -X POST "$SUBRELAY_URL/api/sync/watched?source=myapp" \
+  -H "Authorization: Bearer $SUBRELAY_ADMIN_API_KEY" -H "Content-Type: application/json" \
+  -d '{"watched": ["dQw4w9WgXcQ", {"videoId": "aaaaaaaaaaa", "watchedAt": "2026-09-01T10:00:00Z"}]}'
+```
+
+- `POST` accepts an array or an object with `watched` / `videos` / `history` / `watchedVideos`. Items are video IDs, YouTube URLs (watch, youtu.be, shorts, embed, live), or objects with `videoId` (or `video_id` / `id` / `url`), optional `watchedAt` (RFC3339, or a Unix timestamp in seconds or milliseconds), `title`, and `channelId`.
+- For a video SubRelay already has, it keeps the earliest `watchedAt` and fills in a missing title/channel.
+- Response: `{"status": "synced", "received": 2, "added": 1, "total": 1234}`.
+
 ### 4) `POST /api/imports/auto` (File Upload Imports)
 
 Use this when your app exports files instead of JSON sync payloads.

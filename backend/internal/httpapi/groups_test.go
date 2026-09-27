@@ -369,8 +369,8 @@ func TestTubeShelfAPIKeyOnlyForSavedEndpoint(t *testing.T) {
 	ctx := context.Background()
 
 	// No table yet (nobody opened the connectors page): no key, no error.
-	if key, err := auth.tubeShelfAPIKeyFor(ctx, "u1", "https://ts.example"); err != nil || key != "" {
-		t.Fatalf("missing table: key=%q err=%v", key, err)
+	if cfg, err := auth.tubeShelfUserConfigFor(ctx, "u1", "https://ts.example"); err != nil || cfg.APIKey != "" || !cfg.SyncWatched {
+		t.Fatalf("missing table: %+v err=%v", cfg, err)
 	}
 
 	for _, stmt := range []string{
@@ -392,8 +392,8 @@ func TestTubeShelfAPIKeyOnlyForSavedEndpoint(t *testing.T) {
 		{"u3", "https://other.example", ""},
 	}
 	for _, tc := range cases {
-		if got, err := auth.tubeShelfAPIKeyFor(ctx, tc.user, tc.endpoint); err != nil || got != tc.want {
-			t.Errorf("tubeShelfAPIKeyFor(%q, %q) = %q, %v; want %q", tc.user, tc.endpoint, got, err, tc.want)
+		if got, err := auth.tubeShelfUserConfigFor(ctx, tc.user, tc.endpoint); err != nil || got.APIKey != tc.want {
+			t.Errorf("tubeShelfUserConfigFor(%q, %q).APIKey = %q, %v; want %q", tc.user, tc.endpoint, got.APIKey, err, tc.want)
 		}
 	}
 

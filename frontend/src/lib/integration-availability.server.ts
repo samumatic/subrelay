@@ -40,7 +40,8 @@ export function applyAvailabilityToUserConnectors(
     tubeshelf: {
       enabled: availability.tubeshelf && settings.tubeshelf.enabled,
       endpoint: settings.tubeshelf.endpoint,
-      hasApiKey: settings.tubeshelf.hasApiKey
+      hasApiKey: settings.tubeshelf.hasApiKey,
+      syncWatched: settings.tubeshelf.syncWatched
     }
   };
 }

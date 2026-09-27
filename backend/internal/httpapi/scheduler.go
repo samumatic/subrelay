@@ -101,7 +101,7 @@ func (s *Server) runScheduledTubeShelfSync(ctx context.Context) {
 		// Automatic runs always merge additively - never replace - so an
 		// unattended sync can only add channels, never silently delete a
 		// user's subscriptions.
-		if _, err := s.pullTubeShelf(ctx, endpoint, target.APIKey, false); err != nil {
+		if _, err := s.pullTubeShelf(ctx, endpoint, target.APIKey, false, target.SyncWatched); err != nil {
 			log.Printf("[scheduler] tubeshelf pull failed for %s: %v", endpoint, err)
 			if firstErr == nil {
 				firstErr = err

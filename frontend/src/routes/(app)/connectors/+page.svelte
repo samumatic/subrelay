@@ -34,7 +34,8 @@
     },
     tubeshelf: {
       enabled: Boolean(data?.userConnectors?.tubeshelf?.enabled),
-      endpoint: data?.userConnectors?.tubeshelf?.endpoint || ''
+      endpoint: data?.userConnectors?.tubeshelf?.endpoint || '',
+      syncWatched: data?.userConnectors?.tubeshelf?.syncWatched !== false
     }
   };
 
@@ -156,7 +157,8 @@
       },
       tubeshelf: {
         enabled: Boolean(settings?.tubeshelf?.enabled),
-        endpoint: settings?.tubeshelf?.endpoint || ''
+        endpoint: settings?.tubeshelf?.endpoint || '',
+        syncWatched: settings?.tubeshelf?.syncWatched !== false
       }
     };
     tubeshelfHasApiKey = Boolean(settings?.tubeshelf?.hasApiKey);
@@ -751,6 +753,13 @@
           </label>
           <label class="toggle">
             <div>
+              <strong>Sync watched videos</strong>
+              <small>Pull and push which videos you've watched, along with subscriptions. Only ever adds - nothing gets un-watched.</small>
+            </div>
+            <input type="checkbox" bind:checked={connectorConfig.tubeshelf.syncWatched} />
+          </label>
+          <label class="toggle">
+            <div>
               <strong>Prune remote on push</strong>
               <small>Remove channels from TubeShelf that are not in SubRelay.</small>
             </div>
@@ -798,6 +807,14 @@
         </div>
         <span class="badge success">Imported</span>
       </div>
+      {#if pullResult?.watched}
+        <div class="list-item">
+          <div class="list-item__meta">
+            <strong>Watched videos</strong>
+            <small>{pullResult.watched.received} received · {pullResult.watched.added} new</small>
+          </div>
+        </div>
+      {/if}
     </div>
     {#if pullResult?.warnings?.length}
       <div class="helper">Warnings: {pullResult.warnings.join(' · ')}</div>
@@ -821,6 +838,14 @@
         </div>
         <span class="badge success">Synced</span>
       </div>
+      {#if pushResult?.watched}
+        <div class="list-item">
+          <div class="list-item__meta">
+            <strong>Watched videos</strong>
+            <small>{pushResult.watched.received} sent · {pushResult.watched.added} new on TubeShelf</small>
+          </div>
+        </div>
+      {/if}
     </div>
     {#if pushResult?.warnings?.length}
       <div class="helper">Warnings: {pushResult.warnings.join(' · ')}</div>

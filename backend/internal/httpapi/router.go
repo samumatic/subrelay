@@ -49,6 +49,7 @@ func (s *Server) Routes() http.Handler {
 	mux.HandleFunc("/api/sync/capabilities", s.handleSyncCapabilities)
 	mux.HandleFunc("/api/sync/subscriptions", s.handleSyncSubscriptions)
 	mux.HandleFunc("/api/sync/preview", s.handleSyncPreview)
+	mux.HandleFunc("/api/sync/watched", s.handleSyncWatched)
 	mux.HandleFunc("/api/admin/settings", s.handleAdminSettings)
 	mux.HandleFunc("/api/admin/settings/", s.handleAdminSettings)
 	mux.HandleFunc("/api/subscriptions", s.handleSubscriptions)

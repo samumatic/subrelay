@@ -22,6 +22,7 @@ type ConnectorPayload = {
   tubeshelf?: {
     enabled?: unknown;
     endpoint?: unknown;
+    syncWatched?: unknown;
     apiKey?: unknown;
     clearApiKey?: unknown;
   };
@@ -67,7 +68,8 @@ export const PUT = async ({ locals, request }) => {
     tubeshelf: {
       enabled: Boolean(payload.tubeshelf?.enabled),
       endpoint: typeof payload.tubeshelf?.endpoint === 'string' ? payload.tubeshelf.endpoint : '',
-      hasApiKey: false
+      hasApiKey: false,
+      syncWatched: payload.tubeshelf?.syncWatched !== false
     }
   };
 
@@ -88,7 +90,8 @@ export const PUT = async ({ locals, request }) => {
       tubeshelf: {
         enabled: availability.tubeshelf ? next.tubeshelf.enabled : current.tubeshelf.enabled,
         endpoint: availability.tubeshelf ? next.tubeshelf.endpoint : current.tubeshelf.endpoint,
-        hasApiKey: current.tubeshelf.hasApiKey
+        hasApiKey: current.tubeshelf.hasApiKey,
+        syncWatched: availability.tubeshelf ? next.tubeshelf.syncWatched : current.tubeshelf.syncWatched
       }
     };
 

@@ -257,7 +257,8 @@ func backendRouteRequiresAdmin(path, method string) bool {
 		}
 		return true
 	}
-	if cleanPath == "/api/sync/subscriptions" {
+	// Writes to the shared canonical data need an admin key; reads don't.
+	if cleanPath == "/api/sync/subscriptions" || cleanPath == "/api/sync/watched" {
 		return !isReadMethod
 	}
 

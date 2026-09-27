@@ -12,13 +12,28 @@ import (
 // API key (if any) the user saved for it. TubeShelf's API requires a signed-in
 // user, so without a key only unauthenticated/compatible endpoints work.
 type tubeShelfTarget struct {
-	Endpoint string
-	APIKey   string
+	Endpoint    string
+	APIKey      string
+	SyncWatched bool
 }
 
 type tubeShelfConnectorConfig struct {
 	Endpoint string `json:"endpoint"`
 	APIKey   string `json:"apiKey"`
+	// SyncWatched is a pointer so configs saved before watched sync existed
+	// (no field) default to on.
+	SyncWatched *bool `json:"syncWatched"`
+}
+
+func (c tubeShelfConnectorConfig) syncWatched() bool {
+	return c.SyncWatched == nil || *c.SyncWatched
+}
+
+// tubeShelfUserConfig is what a connector request needs from the calling
+// user's saved TubeShelf settings.
+type tubeShelfUserConfig struct {
+	APIKey      string
+	SyncWatched bool
 }
 
 // listEnabledTubeShelfEndpoints reads the per-user connector settings the
@@ -63,8 +78,9 @@ func (a *apiAuthenticator) listEnabledTubeShelfEndpoints(ctx context.Context) ([
 		}
 
 		target := tubeShelfTarget{
-			Endpoint: strings.TrimSpace(config.Endpoint),
-			APIKey:   strings.TrimSpace(config.APIKey),
+			Endpoint:    strings.TrimSpace(config.Endpoint),
+			APIKey:      strings.TrimSpace(config.APIKey),
+			SyncWatched: config.syncWatched(),
 		}
 		if target.Endpoint == "" {
 			continue
@@ -83,12 +99,13 @@ func (a *apiAuthenticator) listEnabledTubeShelfEndpoints(ctx context.Context) ([
 	return targets, nil
 }
 
-// tubeShelfAPIKeyFor returns the TubeShelf API key userID saved, but only if
-// they saved it for endpoint - a key is never sent to any other host, even
-// one the same user names in a request.
-func (a *apiAuthenticator) tubeShelfAPIKeyFor(ctx context.Context, userID, endpoint string) (string, error) {
+// tubeShelfUserConfigFor returns userID's saved TubeShelf settings. The API
+// key is only returned if they saved it for endpoint - a key is never sent to
+// any other host, even one the same user names in a request.
+func (a *apiAuthenticator) tubeShelfUserConfigFor(ctx context.Context, userID, endpoint string) (tubeShelfUserConfig, error) {
+	out := tubeShelfUserConfig{SyncWatched: true}
 	if a == nil || strings.TrimSpace(userID) == "" {
-		return "", nil
+		return out, nil
 	}
 
 	var configRaw string
@@ -99,26 +116,24 @@ func (a *apiAuthenticator) tubeShelfAPIKeyFor(ctx context.Context, userID, endpo
 	).Scan(&configRaw)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) || isMissingTableErr(err) {
-			return "", nil
+			return out, nil
 		}
-		return "", err
+		return out, err
 	}
 
 	var config tubeShelfConnectorConfig
 	if err := json.Unmarshal([]byte(configRaw), &config); err != nil {
-		return "", nil
+		return out, nil
 	}
-	apiKey := strings.TrimSpace(config.APIKey)
-	if apiKey == "" {
-		return "", nil
-	}
+	out.SyncWatched = config.syncWatched()
 
 	// endpoint was already validated by the caller; this only has to decide
 	// whether it's the same URL the key was saved with.
-	if comparableTubeShelfEndpoint(config.Endpoint) != comparableTubeShelfEndpoint(endpoint) {
-		return "", nil
+	apiKey := strings.TrimSpace(config.APIKey)
+	if apiKey != "" && comparableTubeShelfEndpoint(config.Endpoint) == comparableTubeShelfEndpoint(endpoint) {
+		out.APIKey = apiKey
 	}
-	return apiKey, nil
+	return out, nil
 }
 
 func comparableTubeShelfEndpoint(raw string) string {

@@ -50,6 +50,12 @@ func (s *Server) handleSyncCapabilities(w http.ResponseWriter, r *http.Request) 
 				"generic JSON arrays/objects with nested subscription lists",
 			},
 		},
+		"watched": map[string]any{
+			"endpoint": "/api/sync/watched",
+			"methods":  []string{"GET", "POST"},
+			"behavior": "additive (videos are only ever added; earliest watchedAt wins)",
+			"filters":  []string{"since"},
+		},
 		"fileImports": map[string]any{
 			"endpoint": "/api/imports/auto",
 			"method":   "POST multipart/form-data (field: file)",

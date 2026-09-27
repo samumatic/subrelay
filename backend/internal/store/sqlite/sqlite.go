@@ -64,6 +64,14 @@ func (s *Store) initSchema(ctx context.Context) error {
 			subscription_count INTEGER NOT NULL DEFAULT 0,
 			subscriptions_json TEXT NOT NULL
 		);`,
+		`CREATE TABLE IF NOT EXISTS subrelay_watched_videos (
+			video_id TEXT PRIMARY KEY,
+			watched_at TEXT NOT NULL,
+			title TEXT NOT NULL DEFAULT '',
+			channel_id TEXT NOT NULL DEFAULT '',
+			source TEXT NOT NULL DEFAULT ''
+		);`,
+		`CREATE INDEX IF NOT EXISTS idx_subrelay_watched_videos_watched_at ON subrelay_watched_videos(watched_at);`,
 		`CREATE TABLE IF NOT EXISTS subrelay_settings (
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			base_url TEXT NOT NULL DEFAULT '',
@@ -506,4 +514,98 @@ func isDuplicateColumnErr(err error) bool {
 		return false
 	}
 	return strings.Contains(strings.ToLower(err.Error()), "duplicate column name")
+}
+
+// watchedTimeLayout is fixed-width UTC so stored times sort (and min())
+// chronologically as plain text; RFC3339Nano trims trailing zeros and doesn't.
+const watchedTimeLayout = "2006-01-02T15:04:05.000000000Z"
+
+func (s *Store) ListWatchedVideos(ctx context.Context) ([]model.WatchedVideo, error) {
+	rows, err := s.db.QueryContext(
+		ctx,
+		`SELECT video_id, watched_at, title, channel_id, source
+		 FROM subrelay_watched_videos
+		 ORDER BY watched_at DESC, video_id`,
+	)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list watched videos: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]model.WatchedVideo, 0)
+	for rows.Next() {
+		var video model.WatchedVideo
+		var watchedAt string
+		if err := rows.Scan(&video.VideoID, &watchedAt, &video.Title, &video.ChannelID, &video.Source); err != nil {
+			return nil, fmt.Errorf("failed to parse watched videos: %w", err)
+		}
+		if parsed, err := time.Parse(time.RFC3339Nano, watchedAt); err == nil {
+			video.WatchedAt = parsed
+		}
+		out = append(out, video)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read watched videos: %w", err)
+	}
+	return out, nil
+}
+
+func (s *Store) MergeWatchedVideos(ctx context.Context, videos []model.WatchedVideo) (int, error) {
+	if len(videos) == 0 {
+		return 0, nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("failed to begin watched transaction: %w", err)
+	}
+
+	// watchedTimeLayout sorts lexically, so min() keeps the earliest time.
+	stmt, err := tx.PrepareContext(
+		ctx,
+		`INSERT INTO subrelay_watched_videos (video_id, watched_at, title, channel_id, source)
+		 VALUES (?, ?, ?, ?, ?)
+		 ON CONFLICT(video_id) DO UPDATE SET
+			watched_at = min(watched_at, excluded.watched_at),
+			title = CASE WHEN title = '' THEN excluded.title ELSE title END,
+			channel_id = CASE WHEN channel_id = '' THEN excluded.channel_id ELSE channel_id END`,
+	)
+	if err != nil {
+		_ = tx.Rollback()
+		return 0, fmt.Errorf("failed to prepare watched insert: %w", err)
+	}
+	defer stmt.Close()
+
+	var before int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM subrelay_watched_videos`).Scan(&before); err != nil {
+		_ = tx.Rollback()
+		return 0, fmt.Errorf("failed to count watched videos: %w", err)
+	}
+
+	for _, video := range videos {
+		watchedAt := video.WatchedAt
+		if watchedAt.IsZero() {
+			watchedAt = time.Now()
+		}
+		if _, err := stmt.ExecContext(
+			ctx,
+			video.VideoID,
+			watchedAt.UTC().Format(watchedTimeLayout),
+			video.Title,
+			video.ChannelID,
+			video.Source,
+		); err != nil {
+			_ = tx.Rollback()
+			return 0, fmt.Errorf("failed to save watched videos: %w", err)
+		}
+	}
+
+	var after int
+	if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM subrelay_watched_videos`).Scan(&after); err != nil {
+		_ = tx.Rollback()
+		return 0, fmt.Errorf("failed to count watched videos: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("failed to commit watched videos: %w", err)
+	}
+	return after - before, nil
 }

@@ -13,6 +13,8 @@ export type UserConnectorSettings = {
     endpoint: string;
     /** Whether a TubeShelf API key is saved. The key itself never leaves the server. */
     hasApiKey: boolean;
+    /** Also sync watched videos on pull/push. Defaults to on. */
+    syncWatched: boolean;
   };
 };
 
@@ -30,7 +32,7 @@ const MAX_TUBESHELF_API_KEY_LENGTH = 512;
 const DEFAULT_SETTINGS: UserConnectorSettings = {
   newpipe: { enabled: false },
   invidious: { enabled: false, instance: '' },
-  tubeshelf: { enabled: false, endpoint: '', hasApiKey: false }
+  tubeshelf: { enabled: false, endpoint: '', hasApiKey: false, syncWatched: true }
 };
 
 type ConnectorRow = {
@@ -94,7 +96,9 @@ function readTubeShelfConfig(raw: string) {
   const config = parseConfig(raw || '{}');
   return {
     endpoint: typeof config.endpoint === 'string' ? config.endpoint : '',
-    apiKey: typeof config.apiKey === 'string' ? config.apiKey.trim() : ''
+    apiKey: typeof config.apiKey === 'string' ? config.apiKey.trim() : '',
+    // Configs saved before watched sync existed have no field: default on.
+    syncWatched: config.syncWatched !== false
   };
 }
 
@@ -178,7 +182,9 @@ export async function getUserConnectorSettings(userId: string): Promise<UserConn
 
     if (connectorId === 'tubeshelf') {
       out.tubeshelf.enabled = enabled;
-      out.tubeshelf.hasApiKey = readTubeShelfConfig(row.config).apiKey.length > 0;
+      const tubeshelfConfig = readTubeShelfConfig(row.config);
+      out.tubeshelf.hasApiKey = tubeshelfConfig.apiKey.length > 0;
+      out.tubeshelf.syncWatched = tubeshelfConfig.syncWatched;
       if (typeof config.endpoint === 'string') {
         try {
           out.tubeshelf.endpoint = normalizeTubeShelfEndpoint(config.endpoint);
@@ -219,7 +225,8 @@ export async function saveUserConnectorSettings(
     tubeshelf: {
       enabled: Boolean(input.tubeshelf?.enabled),
       endpoint: normalizeTubeShelfEndpoint(input.tubeshelf?.endpoint || ''),
-      hasApiKey: false
+      hasApiKey: false,
+      syncWatched: input.tubeshelf?.syncWatched !== false
     }
   };
 
@@ -272,9 +279,11 @@ export async function saveUserConnectorSettings(
       userId,
       boolToInt(normalized.tubeshelf.enabled),
       JSON.stringify(
-        tubeshelfApiKey
-          ? { endpoint: normalized.tubeshelf.endpoint, apiKey: tubeshelfApiKey }
-          : { endpoint: normalized.tubeshelf.endpoint }
+        {
+          endpoint: normalized.tubeshelf.endpoint,
+          syncWatched: normalized.tubeshelf.syncWatched,
+          ...(tubeshelfApiKey ? { apiKey: tubeshelfApiKey } : {})
+        }
       ),
       now
     ]

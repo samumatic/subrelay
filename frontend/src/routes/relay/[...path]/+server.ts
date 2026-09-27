@@ -8,7 +8,8 @@ const relayReadOnlyAllowlist = new Set([
   '/api/connectors',
   '/api/imports/history',
   '/api/sync/capabilities',
-  '/api/sync/preview'
+  '/api/sync/preview',
+  '/api/sync/watched'
 ]);
 
 // These all act on the single shared canonical subscription list using data
@@ -30,7 +31,8 @@ const relayUserWriteAllowlist = new Set([
   '/api/imports/auto',
   '/api/imports/newpipe',
   '/api/imports/opml',
-  '/api/sync/subscriptions'
+  '/api/sync/subscriptions',
+  '/api/sync/watched'
 ]);
 
 function buildUpstreamUrl(path: string, search: string) {
