@@ -1,17 +1,18 @@
 import { svelteKitHandler } from 'better-auth/svelte-kit';
 import { building } from '$app/environment';
-import { auth, isEmailPasswordLoginDisabled } from '$lib/auth';
+import { getAuth, isEmailPasswordLoginDisabled } from '$lib/auth';
 import { ensureUserManagementSchema, isUserDisabled } from '$lib/user-management.server';
 import { validatePasswordStrength } from '$lib/password-policy';
 import { ensureUserConnectorSchema } from '$lib/user-connectors.server';
 
-async function extractSignupPassword(request: Request) {
+async function extractPasswordField(request: Request, field: string) {
   const contentType = request.headers.get('content-type') || '';
   const clonedRequest = request.clone();
 
   if (contentType.includes('application/json')) {
-    const body = (await clonedRequest.json().catch(() => null)) as { password?: unknown } | null;
-    return typeof body?.password === 'string' ? body.password : null;
+    const body = (await clonedRequest.json().catch(() => null)) as Record<string, unknown> | null;
+    const value = body?.[field];
+    return typeof value === 'string' ? value : null;
   }
 
   if (
@@ -19,12 +20,18 @@ async function extractSignupPassword(request: Request) {
     contentType.includes('multipart/form-data')
   ) {
     const form = await clonedRequest.formData().catch(() => null);
-    const password = form?.get('password');
+    const password = form?.get(field);
     return typeof password === 'string' ? password : null;
   }
 
   return null;
 }
+
+const newPasswordPaths = [
+  '/api/auth/change-password',
+  '/api/auth/set-password',
+  '/api/auth/reset-password'
+];
 
 export async function handle({ event, resolve }) {
   await ensureUserManagementSchema();
@@ -49,7 +56,7 @@ export async function handle({ event, resolve }) {
   }
 
   if (isEmailSignupPath) {
-    const password = await extractSignupPassword(event.request);
+    const password = await extractPasswordField(event.request, 'password');
     const passwordError = password ? validatePasswordStrength(password) : 'Password is required.';
     if (passwordError) {
       return new Response(JSON.stringify({ error: passwordError }), {
@@ -59,6 +66,18 @@ export async function handle({ event, resolve }) {
     }
   }
 
+  if (event.request.method === 'POST' && newPasswordPaths.includes(event.url.pathname.replace(/\/+$/, ''))) {
+    const newPassword = await extractPasswordField(event.request, 'newPassword');
+    const passwordError = newPassword ? validatePasswordStrength(newPassword) : 'Password is required.';
+    if (passwordError) {
+      return new Response(JSON.stringify({ error: passwordError }), {
+        status: 400,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+  }
+
+  const auth = await getAuth();
   const session = await auth.api.getSession({
     headers: event.request.headers
   });

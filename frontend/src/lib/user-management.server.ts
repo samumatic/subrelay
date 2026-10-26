@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { hashPassword, verifyPassword } from 'better-auth/crypto';
+import { ensureUserAPIKeySchema } from '$lib/api-keys.server';
 import { getAuthDb } from '$lib/auth-db.server';
 import { validatePasswordStrength } from '$lib/password-policy';
 
@@ -220,13 +221,13 @@ export async function setManagedUserRole(userId: string, role: UserRole) {
   await ensureUserManagementSchema();
   const db = await getAuthDb();
 
-  const meta = db.get(`SELECT role FROM subrelay_user_meta WHERE userId = ?`, [userId]) as
-    | { role?: string }
+  const meta = db.get(`SELECT role, disabled FROM subrelay_user_meta WHERE userId = ?`, [userId]) as
+    | { role?: string; disabled?: number }
     | undefined;
   if (!meta) {
     throw new Error('User not found.');
   }
-  if (meta.role === 'admin' && role !== 'admin') {
+  if (meta.role === 'admin' && Number(meta.disabled ?? 0) === 0 && role !== 'admin') {
     const adminCount = db.get(
       `SELECT COUNT(*) as count FROM subrelay_user_meta WHERE role = 'admin' AND disabled = 0`
     ) as { count?: number } | undefined;
@@ -245,13 +246,13 @@ export async function setManagedUserRole(userId: string, role: UserRole) {
 export async function setManagedUserDisabled(userId: string, disabled: boolean, reason: string | null = null) {
   await ensureUserManagementSchema();
   const db = await getAuthDb();
-  const meta = db.get(`SELECT role FROM subrelay_user_meta WHERE userId = ?`, [userId]) as
-    | { role?: string }
+  const meta = db.get(`SELECT role, disabled FROM subrelay_user_meta WHERE userId = ?`, [userId]) as
+    | { role?: string; disabled?: number }
     | undefined;
   if (!meta) {
     throw new Error('User not found.');
   }
-  if (disabled && meta.role === 'admin') {
+  if (disabled && meta.role === 'admin' && Number(meta.disabled ?? 0) === 0) {
     const adminCount = db.get(
       `SELECT COUNT(*) as count FROM subrelay_user_meta WHERE role = 'admin' AND disabled = 0`
     ) as { count?: number } | undefined;
@@ -275,13 +276,13 @@ export async function setManagedUserDisabled(userId: string, disabled: boolean, 
 export async function deleteManagedUser(userId: string) {
   await ensureUserManagementSchema();
   const db = await getAuthDb();
-  const meta = db.get(`SELECT role FROM subrelay_user_meta WHERE userId = ?`, [userId]) as
-    | { role?: string }
+  const meta = db.get(`SELECT role, disabled FROM subrelay_user_meta WHERE userId = ?`, [userId]) as
+    | { role?: string; disabled?: number }
     | undefined;
   if (!meta) {
     throw new Error('User not found.');
   }
-  if (meta.role === 'admin') {
+  if (meta.role === 'admin' && Number(meta.disabled ?? 0) === 0) {
     const adminCount = db.get(
       `SELECT COUNT(*) as count FROM subrelay_user_meta WHERE role = 'admin' AND disabled = 0`
     ) as { count?: number } | undefined;
@@ -290,7 +291,18 @@ export async function deleteManagedUser(userId: string) {
     }
   }
 
-  db.run(`DELETE FROM user WHERE id = ?`, [userId]);
+  await ensureUserAPIKeySchema();
+  // API keys are created by the Go backend without a foreign key, so they
+  // would otherwise outlive the user (connector settings cascade on their own).
+  db.run('BEGIN');
+  try {
+    db.run(`DELETE FROM subrelay_api_keys WHERE userId = ?`, [userId]);
+    db.run(`DELETE FROM user WHERE id = ?`, [userId]);
+    db.run('COMMIT');
+  } catch (error) {
+    db.run('ROLLBACK');
+    throw error;
+  }
 }
 
 export async function adminResetUserPassword(userId: string, password: string) {

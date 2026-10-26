@@ -32,11 +32,17 @@ export const PATCH = async ({ locals, params, request }) => {
 
   try {
     if (body.action === 'set-role') {
+      if (body.role !== 'admin' && body.role !== 'user') {
+        return json({ error: 'role must be admin or user' }, { status: 400 });
+      }
       await setManagedUserRole(userId, body.role);
       return json({ status: 'ok' });
     }
 
     if (body.action === 'set-disabled') {
+      if (typeof body.disabled !== 'boolean') {
+        return json({ error: 'disabled must be a boolean' }, { status: 400 });
+      }
       if (locals.user.id === userId && body.disabled) {
         return json({ error: 'cannot disable your own account' }, { status: 400 });
       }

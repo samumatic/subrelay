@@ -1,5 +1,6 @@
 import type { RequestHandler } from './$types';
 import { env as privateEnv } from '$env/dynamic/private';
+import { invalidateAuth } from '$lib/auth';
 import { getInternalAPIProxyHeaders } from '$lib/api-keys.server';
 import { isAdminUser } from '$lib/user-management.server';
 
@@ -67,13 +68,77 @@ function isAllowedRelayRequest(method: string, path: string, isAdmin: boolean) {
   return false;
 }
 
+// Non-admins may only run additive syncs. The backend skips its own admin
+// checks for relayed requests, so destructive flags are refused here:
+// replace/other modes on the canonical list, and replace/prune on connectors.
+const additiveSyncModes = new Set(['', 'merge', 'add', 'additive', 'preview', 'dryrun', 'dry-run']);
+const connectorSyncPaths = new Set([
+  '/api/connectors/invidious/pull',
+  '/api/connectors/invidious/push',
+  '/api/connectors/tubeshelf/pull',
+  '/api/connectors/tubeshelf/push'
+]);
+
+function forbiddenDestructive(message: string) {
+  return Response.json({ error: 'forbidden', message }, { status: 403 });
+}
+
+// Returns a refusal Response, or the (possibly re-read) body to forward.
+async function checkNonAdminWrite(
+  request: Request,
+  path: string,
+  url: URL
+): Promise<{ response: Response } | { body: ArrayBuffer | null }> {
+  const isSyncSubs = path === '/api/sync/subscriptions';
+  if (request.method !== 'POST' || (!isSyncSubs && !connectorSyncPaths.has(path))) {
+    return { body: null };
+  }
+
+  const queryMode = url.searchParams.get('mode');
+  if (isSyncSubs && queryMode !== null && !additiveSyncModes.has(queryMode.trim().toLowerCase())) {
+    return { response: forbiddenDestructive('Only an admin can change the sync mode.') };
+  }
+
+  const buffer = await request.arrayBuffer();
+  const text = new TextDecoder().decode(buffer).trim();
+  if (text) {
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(text);
+    } catch {
+      // Not JSON: the backend will reject it as it would any malformed body.
+      return { body: buffer };
+    }
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const fields = parsed as Record<string, unknown>;
+      if (isSyncSubs) {
+        const mode = fields.mode;
+        if (mode !== undefined && mode !== null) {
+          if (typeof mode !== 'string' || !additiveSyncModes.has(mode.trim().toLowerCase())) {
+            return { response: forbiddenDestructive('Only an admin can change the sync mode.') };
+          }
+        }
+      } else if (fields.replace === true || fields.prune === true) {
+        return { response: forbiddenDestructive('Only an admin can replace or prune.') };
+      }
+    }
+  }
+  return { body: buffer };
+}
+
 // Tells the backend which signed-in user a relayed request is for (e.g. to
 // use that user's stored TubeShelf API key). The backend only trusts it
 // together with the internal auth secret, and any client-supplied copy is
 // dropped below so a user can't claim to be someone else.
 const RELAY_USER_HEADER = 'x-subrelay-user-id';
 
-async function proxy(request: Request, path: string, search: string, userId: string) {
+async function proxy(
+  request: Request,
+  path: string,
+  search: string,
+  userId: string,
+  bufferedBody: ArrayBuffer | null = null
+) {
   const headers = new Headers(request.headers);
   headers.delete('host');
   headers.delete('connection');
@@ -93,12 +158,20 @@ async function proxy(request: Request, path: string, search: string, userId: str
   };
 
   if (request.method !== 'GET' && request.method !== 'HEAD') {
-    init.body = request.body;
-    init.duplex = 'half';
+    if (bufferedBody) {
+      init.body = bufferedBody;
+    } else {
+      init.body = request.body;
+      init.duplex = 'half';
+    }
   }
 
   try {
     const upstream = await fetch(buildUpstreamUrl(path, search), init);
+    if (upstream.ok && path.startsWith('/api/admin/settings') && request.method !== 'GET') {
+      // OIDC settings may have changed; rebuild the auth provider on next use.
+      invalidateAuth();
+    }
     const responseHeaders = new Headers(upstream.headers);
     responseHeaders.delete('connection');
     responseHeaders.delete('transfer-encoding');
@@ -143,6 +216,11 @@ const handler: RequestHandler = async ({ request, params, url, locals }) => {
       },
       { status: 403 }
     );
+  }
+  if (!isAdmin) {
+    const checked = await checkNonAdminWrite(request, path, url);
+    if ('response' in checked) return checked.response;
+    return proxy(request, path, url.search, locals.user.id, checked.body);
   }
   return proxy(request, path, url.search, locals.user.id);
 };

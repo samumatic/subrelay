@@ -20,6 +20,12 @@ function buildUpstreamUrl(segment: string, path: string, search: string) {
 export async function proxySyncAPI(event: RequestEvent, segment: 'sync' | 'imports') {
   const { request, params, url } = event;
 
+  // fetch() normalizes ".." away, so /api/sync/../admin/x would escape the segment.
+  const rawPath = params.path || '';
+  if (/(\.|%2e){2}|\\|%5c/i.test(rawPath)) {
+    return Response.json({ error: 'invalid path' }, { status: 400 });
+  }
+
   const headers = new Headers(request.headers);
   headers.delete('host');
   headers.delete('connection');

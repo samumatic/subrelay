@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -184,6 +185,10 @@ func (a *apiAuthenticator) validateUserAPIKey(ctx context.Context, rawKey, userA
 
 	isAdmin, disabled, err := a.lookupUserRole(ctx, userID)
 	if err != nil {
+		if errors.Is(err, errUserNotFound) {
+			// Key outlived its user (api keys have no foreign key to user).
+			return nil, nil
+		}
 		return nil, err
 	}
 	if disabled {
@@ -205,6 +210,8 @@ func (a *apiAuthenticator) validateUserAPIKey(ctx context.Context, rawKey, userA
 	}, nil
 }
 
+var errUserNotFound = errors.New("user not found")
+
 func (a *apiAuthenticator) lookupUserRole(ctx context.Context, userID string) (isAdmin bool, disabled bool, err error) {
 	if a == nil || strings.TrimSpace(userID) == "" {
 		return false, false, nil
@@ -219,7 +226,7 @@ func (a *apiAuthenticator) lookupUserRole(ctx context.Context, userID string) (i
 	).Scan(&role, &disabledValue)
 	if err != nil {
 		if err == sql.ErrNoRows {
-			return false, false, nil
+			return false, false, errUserNotFound
 		}
 		lower := strings.ToLower(err.Error())
 		if strings.Contains(lower, "no such table") && strings.Contains(lower, "subrelay_user_meta") {

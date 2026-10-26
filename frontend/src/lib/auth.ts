@@ -9,7 +9,7 @@ import { dirname, join } from 'node:path';
 import { building } from '$app/environment';
 import { getRequestEvent } from '$app/server';
 import { env as privateEnv } from '$env/dynamic/private';
-import { buildOidcProviderConfig } from '$lib/admin-settings.server';
+import { buildOidcProviderConfig, fetchAdminSettings } from '$lib/admin-settings.server';
 import { getAuthDb } from '$lib/auth-db.server';
 
 const dataDir = privateEnv.SUBRELAY_DATA_DIR || 'data';
@@ -76,9 +76,13 @@ export async function isUserRegistrationEnabled() {
 export async function isEmailPasswordLoginDisabled() {
   try {
     const row = querySingle(
-      'SELECT oidc_enabled as oidcEnabled, disable_email_password_login as disabled FROM subrelay_settings WHERE id = 1'
-    ) as { oidcEnabled?: number; disabled?: number } | null;
-    const oidcEnabled = Number(row?.oidcEnabled ?? 0) === 1;
+      `SELECT oidc_enabled as oidcEnabled, disable_email_password_login as disabled,
+        (TRIM(oidc_discovery_url) <> '' AND TRIM(oidc_client_id) <> '' AND TRIM(oidc_client_secret) <> '') as oidcComplete
+       FROM subrelay_settings WHERE id = 1`
+    ) as { oidcEnabled?: number; disabled?: number; oidcComplete?: number } | null;
+    // Only honour "disable email/password" while a usable OIDC provider is
+    // configured, so an incomplete OIDC setup can't lock everyone out.
+    const oidcEnabled = Number(row?.oidcEnabled ?? 0) === 1 && Number(row?.oidcComplete ?? 0) === 1;
     const disabled = Number(row?.disabled ?? 0) === 1;
     return oidcEnabled && disabled;
   } catch {
@@ -88,17 +92,6 @@ export async function isEmailPasswordLoginDisabled() {
 
 export async function isSetupRequired() {
   return (await getUserCount()) === 0;
-}
-
-const oidcProvider = await buildOidcProviderConfig();
-
-const plugins = [sveltekitCookies(getRequestEvent)];
-if (oidcProvider) {
-  plugins.unshift(
-    genericOAuth({
-      config: [oidcProvider]
-    })
-  );
 }
 
 const buildFallbackSecret = building
@@ -146,7 +139,7 @@ const authConfig = {
     minPasswordLength: 12,
     maxPasswordLength: 128
   },
-  plugins
+  plugins: [sveltekitCookies(getRequestEvent)]
 };
 
 async function backfillAccountIssuer() {
@@ -199,4 +192,41 @@ async function ensureMigrations() {
 
 await ensureMigrations();
 
-export const auth = betterAuth(authConfig);
+// The OIDC provider comes from admin settings, which can change at runtime.
+// Rebuild the better-auth instance when the provider config changes; the
+// settings are re-read at most every few seconds, and immediately after the
+// relay forwards an admin settings write (invalidateAuth).
+const AUTH_CACHE_TTL_MS = 5000;
+let cachedAuth: { auth: ReturnType<typeof createAuth>; key: string; checkedAt: number } | null = null;
+
+function createAuth(oidcProvider: Record<string, unknown> | null) {
+  const plugins = [sveltekitCookies(getRequestEvent)];
+  if (oidcProvider) {
+    plugins.unshift(genericOAuth({ config: [oidcProvider as never] }));
+  }
+  return betterAuth({ ...authConfig, plugins });
+}
+
+export function invalidateAuth() {
+  if (cachedAuth) cachedAuth.checkedAt = 0;
+}
+
+export async function getAuth() {
+  const now = Date.now();
+  if (cachedAuth && now - cachedAuth.checkedAt < AUTH_CACHE_TTL_MS) return cachedAuth.auth;
+
+  const oidcProvider = await buildOidcProviderConfig();
+  const key = JSON.stringify(oidcProvider);
+  if (cachedAuth && cachedAuth.key === key) {
+    cachedAuth.checkedAt = now;
+    return cachedAuth.auth;
+  }
+  // If the backend is briefly unreachable the provider reads as null; keep the
+  // existing instance rather than dropping OIDC on a transient failure.
+  if (cachedAuth && oidcProvider === null && (await fetchAdminSettings()) === null) {
+    cachedAuth.checkedAt = now;
+    return cachedAuth.auth;
+  }
+  cachedAuth = { auth: createAuth(oidcProvider), key, checkedAt: now };
+  return cachedAuth.auth;
+}

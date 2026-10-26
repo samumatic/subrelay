@@ -1,4 +1,5 @@
 import { fetchBackendJSON } from '$lib/admin-settings.server';
+import { isAdminUser } from '$lib/user-management.server';
 import { getUserConnectorSettings } from '$lib/user-connectors.server';
 import {
   applyAvailabilityToUserConnectors,
@@ -40,6 +41,7 @@ export const load = async ({ locals }) => {
   );
 
   return {
+    isAdmin: await isAdminUser(locals.user?.id),
     userConnectors: userConnectors
       ? applyAvailabilityToUserConnectors(userConnectors, availability)
       : null,

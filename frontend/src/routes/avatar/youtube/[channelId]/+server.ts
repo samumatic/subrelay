@@ -35,23 +35,12 @@ function cacheSet(key: string, location: string | null, ttlMs: number) {
   avatarCache.set(key, { location, expiresAt: Date.now() + ttlMs });
 }
 
+const CHANNEL_ID_PATTERN = /^(UC[A-Za-z0-9_-]{22}|@[A-Za-z0-9._-]{3,30})$/;
+
 function normalizeChannelPath(input: string) {
   const value = input.trim();
-  if (!value) return null;
-  if (value.length > 256) return null;
+  if (!CHANNEL_ID_PATTERN.test(value)) return null;
   if (value.startsWith('@')) return `/${value}`;
-
-  if (/^https?:\/\//i.test(value)) {
-    try {
-      const url = new URL(value);
-      if (!/(^|\.)youtube\.com$/i.test(url.hostname)) return null;
-      const pathname = url.pathname || '/';
-      return pathname;
-    } catch {
-      return null;
-    }
-  }
-
   return `/channel/${value}`;
 }
 
@@ -78,13 +67,17 @@ function cacheHeaders(ttlSeconds: number) {
   };
 }
 
-export const GET = async ({ params, fetch }) => {
+export const GET = async ({ params, fetch, locals }) => {
+  if (!locals.user) {
+    return new Response('unauthorized', { status: 401 });
+  }
+
   const channelPath = normalizeChannelPath(params.channelId ?? '');
   if (!channelPath) {
     return new Response('invalid channel', { status: 400, headers: cacheHeaders(60) });
   }
 
-  const cacheKey = channelPath.toLowerCase();
+  const cacheKey = channelPath;
   const cached = cacheGet(cacheKey);
   if (cached) {
     if (!cached.location) {

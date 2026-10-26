@@ -5,6 +5,9 @@
 
   export let data;
 
+  // Replace/prune act on shared data, so only admins get those toggles.
+  $: isAdmin = Boolean(data?.isAdmin);
+
   const apiBase = publicEnv.PUBLIC_API_BASE_URL || '/relay';
   let availability = {
     newpipe: data?.availability?.newpipe !== false,
@@ -645,6 +648,7 @@
             <input type="password" bind:value={invidiousSync.token} placeholder="Paste Invidious auth token" />
             <small class="helper">Not stored by SubRelay.</small>
           </label>
+          {#if isAdmin}
           <label class="toggle">
             <div>
               <strong>Replace canonical list on pull</strong>
@@ -652,6 +656,8 @@
             </div>
             <input type="checkbox" bind:checked={invidiousSync.replace} />
           </label>
+          {/if}
+          {#if isAdmin}
           <label class="toggle">
             <div>
               <strong>Prune remote on push</strong>
@@ -659,6 +665,7 @@
             </div>
             <input type="checkbox" bind:checked={invidiousSync.prune} />
           </label>
+          {/if}
         </div>
 
         <div class="section-actions">
@@ -755,6 +762,7 @@
               endpoint above and is never shown again here.
             </small>
           </div>
+          {#if isAdmin}
           <label class="toggle">
             <div>
               <strong>Replace canonical list on pull</strong>
@@ -762,6 +770,7 @@
             </div>
             <input type="checkbox" bind:checked={tubeshelfSync.replace} />
           </label>
+          {/if}
           <label class="toggle">
             <div>
               <strong>Sync watched videos</strong>
@@ -774,6 +783,7 @@
             </div>
             <input type="checkbox" bind:checked={connectorConfig.tubeshelf.syncWatched} />
           </label>
+          {#if isAdmin}
           <label class="toggle">
             <div>
               <strong>Prune remote on push</strong>
@@ -781,6 +791,7 @@
             </div>
             <input type="checkbox" bind:checked={tubeshelfSync.prune} />
           </label>
+          {/if}
         </div>
 
         <div class="section-actions">
