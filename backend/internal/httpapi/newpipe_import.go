@@ -164,6 +164,7 @@ func importNewPipe(ctx context.Context, store store.Store, dataDir, fileName str
 	var warnings []string
 	var importedSubs []model.Subscription
 	var tableCounts map[string]int
+	skippedServices := 0
 
 	switch uploadType {
 	case "zip":
@@ -181,7 +182,7 @@ func importNewPipe(ctx context.Context, store store.Store, dataDir, fileName str
 		}
 		result.StoredFiles = append(result.StoredFiles, filepath.Base(dbPath))
 	case "json":
-		subs, warn, err := parseNewPipeSubscriptionsJSON(sourcePath)
+		subs, skipped, warn, err := parseNewPipeSubscriptionsJSON(sourcePath)
 		if err != nil {
 			return newPipeImportResult{}, err
 		}
@@ -189,15 +190,23 @@ func importNewPipe(ctx context.Context, store store.Store, dataDir, fileName str
 			warnings = append(warnings, warn)
 		}
 		importedSubs = subs
+		skippedServices += skipped
+		if len(subs) == 0 {
+			return newPipeImportResult{}, clientError{msg: "no YouTube subscriptions found"}
+		}
 	}
 
 	if dbPath != "" {
-		subs, parsedCounts, err := parseNewPipeDB(dbPath)
+		subs, skipped, parsedCounts, err := parseNewPipeDB(dbPath)
 		if err != nil {
 			return newPipeImportResult{}, err
 		}
 		tableCounts = parsedCounts
 		importedSubs = subs
+		skippedServices += skipped
+	}
+	if skippedServices > 0 {
+		warnings = append(warnings, fmt.Sprintf("skipped %d non-YouTube subscriptions", skippedServices))
 	}
 
 	if len(importedSubs) > 0 {
@@ -375,24 +384,24 @@ func extractZipFile(file *zip.File, dest string, maxBytes int64) (int64, error) 
 	return written, nil
 }
 
-func parseNewPipeDB(dbPath string) ([]model.Subscription, map[string]int, error) {
+func parseNewPipeDB(dbPath string) ([]model.Subscription, int, map[string]int, error) {
 	db, err := sql.Open("sqlite", dbPath)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to open newpipe.db")
+		return nil, 0, nil, fmt.Errorf("failed to open newpipe.db")
 	}
 	defer db.Close()
 
 	tableCounts := map[string]int{}
 	tables, err := db.Query(`SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'`)
 	if err != nil {
-		return nil, nil, fmt.Errorf("failed to read table list")
+		return nil, 0, nil, fmt.Errorf("failed to read table list")
 	}
 	defer tables.Close()
 
 	var tableName string
 	for tables.Next() {
 		if err := tables.Scan(&tableName); err != nil {
-			return nil, nil, fmt.Errorf("failed to scan table list")
+			return nil, 0, nil, fmt.Errorf("failed to scan table list")
 		}
 		count, err := countTable(db, tableName)
 		if err == nil {
@@ -400,25 +409,31 @@ func parseNewPipeDB(dbPath string) ([]model.Subscription, map[string]int, error)
 		}
 	}
 	if err := tables.Err(); err != nil {
-		return nil, nil, fmt.Errorf("failed to read table list")
+		return nil, 0, nil, fmt.Errorf("failed to read table list")
 	}
 
 	rows, err := db.Query(`SELECT uid, service_id, url, name FROM subscriptions`)
 	if err != nil {
-		return nil, tableCounts, fmt.Errorf("subscriptions table missing")
+		return nil, 0, tableCounts, fmt.Errorf("subscriptions table missing")
 	}
 	defer rows.Close()
 
 	groupsByUID := readNewPipeFeedGroups(db)
 
 	subs := make([]model.Subscription, 0)
+	skipped := 0
 	for rows.Next() {
 		var uid int64
 		var serviceID int
 		var urlVal sql.NullString
 		var nameVal sql.NullString
 		if err := rows.Scan(&uid, &serviceID, &urlVal, &nameVal); err != nil {
-			return nil, tableCounts, fmt.Errorf("failed to parse subscriptions")
+			return nil, 0, tableCounts, fmt.Errorf("failed to parse subscriptions")
+		}
+
+		if serviceID != newPipeYouTubeServiceID {
+			skipped++
+			continue
 		}
 
 		channelURL := strings.TrimSpace(urlVal.String)
@@ -441,10 +456,10 @@ func parseNewPipeDB(dbPath string) ([]model.Subscription, map[string]int, error)
 		})
 	}
 	if err := rows.Err(); err != nil {
-		return nil, tableCounts, fmt.Errorf("failed to parse subscriptions")
+		return nil, 0, tableCounts, fmt.Errorf("failed to parse subscriptions")
 	}
 
-	return subs, tableCounts, nil
+	return subs, skipped, tableCounts, nil
 }
 
 // readNewPipeFeedGroups maps subscription uid -> NewPipe channel group names
@@ -474,16 +489,20 @@ func readNewPipeFeedGroups(db *sql.DB) map[int64][]string {
 	return out
 }
 
+// NewPipe service_id 0 is YouTube; others (SoundCloud, PeerTube, ...) are not
+// importable as YouTube channels.
+const newPipeYouTubeServiceID = 0
+
 type newPipeJSONEntry struct {
 	ServiceID int    `json:"service_id"`
 	URL       string `json:"url"`
 	Name      string `json:"name"`
 }
 
-func parseNewPipeSubscriptionsJSON(path string) ([]model.Subscription, string, error) {
+func parseNewPipeSubscriptionsJSON(path string) ([]model.Subscription, int, string, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return nil, "", fmt.Errorf("failed to read JSON export")
+		return nil, 0, "", fmt.Errorf("failed to read JSON export")
 	}
 
 	var export struct {
@@ -491,20 +510,27 @@ func parseNewPipeSubscriptionsJSON(path string) ([]model.Subscription, string, e
 	}
 
 	if err := json.Unmarshal(data, &export); err == nil && len(export.Subscriptions) > 0 {
-		return mapNewPipeJSON(export.Subscriptions), "", nil
+		subs, skipped := mapNewPipeJSON(export.Subscriptions)
+		return subs, skipped, "", nil
 	}
 
 	var list []newPipeJSONEntry
 	if err := json.Unmarshal(data, &list); err == nil && len(list) > 0 {
-		return mapNewPipeJSON(list), "", nil
+		subs, skipped := mapNewPipeJSON(list)
+		return subs, skipped, "", nil
 	}
 
-	return nil, "unrecognized JSON structure", nil
+	return nil, 0, "unrecognized JSON structure", nil
 }
 
-func mapNewPipeJSON(entries []newPipeJSONEntry) []model.Subscription {
+func mapNewPipeJSON(entries []newPipeJSONEntry) ([]model.Subscription, int) {
 	subs := make([]model.Subscription, 0, len(entries))
+	skipped := 0
 	for idx, entry := range entries {
+		if entry.ServiceID != newPipeYouTubeServiceID {
+			skipped++
+			continue
+		}
 		channelID := extractChannelID(entry.URL)
 		if channelID == "" {
 			channelID = strings.TrimSpace(entry.URL)
@@ -521,7 +547,7 @@ func mapNewPipeJSON(entries []newPipeJSONEntry) []model.Subscription {
 			UpdatedAt: time.Now().UTC(),
 		})
 	}
-	return subs
+	return subs, skipped
 }
 
 func countTable(db *sql.DB, name string) (int, error) {

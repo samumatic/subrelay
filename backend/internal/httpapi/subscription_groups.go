@@ -40,6 +40,7 @@ func (s *Server) handleSubscriptionGroups(w http.ResponseWriter, r *http.Request
 
 func (s *Server) applySubscriptionGroupAction(w http.ResponseWriter, r *http.Request) {
 	var payload subscriptionGroupsRequest
+	r.Body = http.MaxBytesReader(w, r.Body, maxSmallJSONPayloadSize)
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
 		return

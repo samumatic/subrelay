@@ -219,8 +219,9 @@ func parseOPMLSubscriptions(payload []byte) ([]model.Subscription, []string, err
 
 	// Folder outlines (no feed URL, but child outlines) become channel groups.
 	// YouTube's own export wraps everything in a single "YouTube
-	// Subscriptions" folder, so a lone top-level folder is treated as the
-	// document root rather than as a group.
+	// Subscriptions" folder, so a lone top-level folder with that name is
+	// treated as the document root rather than as a group. Any other lone
+	// folder (e.g. SubRelay's single-group export) stays a group.
 	var walk func(items []opmlOutline, group string)
 	walk = func(items []opmlOutline, group string) {
 		for _, item := range items {
@@ -262,7 +263,8 @@ func parseOPMLSubscriptions(payload []byte) ([]model.Subscription, []string, err
 
 	root := doc.Body.Outlines
 	if len(root) == 1 && len(root[0].Outlines) > 0 &&
-		firstNonEmptyString(root[0].XMLURL, root[0].XMLURL2, root[0].HTMLURL, root[0].HTMLURL2) == "" {
+		firstNonEmptyString(root[0].XMLURL, root[0].XMLURL2, root[0].HTMLURL, root[0].HTMLURL2) == "" &&
+		strings.EqualFold(strings.TrimSpace(firstNonEmptyString(root[0].Text, root[0].Title)), "YouTube Subscriptions") {
 		root = root[0].Outlines
 	}
 	walk(root, "")

@@ -61,6 +61,9 @@ func main() {
 		Addr:              ":" + port,
 		Handler:           apiServer.Routes(),
 		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       60 * time.Second,
+		WriteTimeout:      120 * time.Second,
+		IdleTimeout:       120 * time.Second,
 	}
 
 	shutdown := make(chan os.Signal, 1)

@@ -284,7 +284,7 @@ func TestParseNewPipeDBFeedGroups(t *testing.T) {
 	}
 	db.Close()
 
-	subs, _, err := parseNewPipeDB(dbPath)
+	subs, _, _, err := parseNewPipeDB(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}

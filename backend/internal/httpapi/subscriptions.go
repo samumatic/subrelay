@@ -104,6 +104,7 @@ func (s *Server) handleSubscriptionRestore(w http.ResponseWriter, r *http.Reques
 	}
 
 	var payload subscriptionRestorePayload
+	r.Body = http.MaxBytesReader(w, r.Body, maxSmallJSONPayloadSize)
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
 		return
@@ -153,6 +154,7 @@ func (s *Server) listSubscriptions(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) createSubscription(w http.ResponseWriter, r *http.Request) {
 	var payload subscriptionPayload
+	r.Body = http.MaxBytesReader(w, r.Body, maxSmallJSONPayloadSize)
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
 		return
@@ -204,6 +206,7 @@ func (s *Server) createSubscription(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) updateSubscription(w http.ResponseWriter, r *http.Request, id string) {
 	var payload subscriptionPayload
+	r.Body = http.MaxBytesReader(w, r.Body, maxSmallJSONPayloadSize)
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
 		return

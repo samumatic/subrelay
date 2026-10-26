@@ -98,6 +98,7 @@ func (s *Server) handleInvidiousPull(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var payload invidiousSyncRequest
+	r.Body = http.MaxBytesReader(w, r.Body, maxSmallJSONPayloadSize)
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
 		return
@@ -175,6 +176,7 @@ func (s *Server) handleInvidiousPush(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var payload invidiousSyncRequest
+	r.Body = http.MaxBytesReader(w, r.Body, maxSmallJSONPayloadSize)
 	if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
 		return

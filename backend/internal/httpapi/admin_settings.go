@@ -11,6 +11,9 @@ import (
 	"github.com/samumatic/subrelay/backend/internal/model"
 )
 
+// maxSmallJSONPayloadSize caps small JSON request bodies (settings, subscriptions, connector payloads).
+const maxSmallJSONPayloadSize = 1 << 20
+
 func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 	switch r.Method {
 	case http.MethodGet:
@@ -21,7 +24,13 @@ func (s *Server) handleAdminSettings(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, settings)
 	case http.MethodPut:
-		var incoming model.AppSettings
+		// Decode onto the stored settings so omitted fields keep their values.
+		incoming, err := s.loadSettings(r.Context())
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": err.Error()})
+			return
+		}
+		r.Body = http.MaxBytesReader(w, r.Body, maxSmallJSONPayloadSize)
 		if err := json.NewDecoder(r.Body).Decode(&incoming); err != nil {
 			writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid settings payload"})
 			return
@@ -47,12 +56,9 @@ func (s *Server) loadSettings(ctx context.Context) (model.AppSettings, error) {
 		return model.AppSettings{}, fmt.Errorf("failed to read settings")
 	}
 
-	settings = normalizeSettings(settings)
-	if err := validateSettings(settings); err != nil {
-		return settings, err
-	}
-
-	return settings, nil
+	// Only normalize here. Full validation (including DNS lookups) runs on PUT;
+	// a stored value that later fails validation must not break every handler.
+	return normalizeSettings(settings), nil
 }
 
 func (s *Server) saveSettings(ctx context.Context, settings model.AppSettings) error {
