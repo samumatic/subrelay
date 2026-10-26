@@ -134,6 +134,9 @@ func (s *Server) handleSubscriptionRestore(w http.ResponseWriter, r *http.Reques
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to restore subscriptions"})
 		return
 	}
+	// Channels dropped by the restore are deliberate removals; channels the
+	// restored version brings back are deliberate re-adds.
+	recordTombstoneChanges(r.Context(), s.store, current, version.Subscriptions)
 
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status":             "restored",
@@ -206,6 +209,8 @@ func (s *Server) createSubscription(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save subscriptions"})
 		return
 	}
+	// A manual add is an explicit re-add: lift any deletion memory for it.
+	clearTombstonesFor(r.Context(), s.store, []model.Subscription{subscription})
 
 	writeJSON(w, http.StatusCreated, map[string]any{"subscription": subscription})
 }
@@ -227,6 +232,7 @@ func (s *Server) updateSubscription(w http.ResponseWriter, r *http.Request, id s
 		return
 	}
 
+	before := append([]model.Subscription(nil), subscriptions...)
 	updated := false
 	channelID := strings.TrimSpace(payload.ChannelID)
 	if channelID != "" {
@@ -270,6 +276,7 @@ func (s *Server) updateSubscription(w http.ResponseWriter, r *http.Request, id s
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save subscriptions"})
 		return
 	}
+	recordTombstoneChanges(r.Context(), s.store, before, subscriptions)
 
 	writeJSON(w, http.StatusOK, map[string]any{"subscriptionId": id})
 }
@@ -303,6 +310,7 @@ func (s *Server) deleteSubscription(w http.ResponseWriter, r *http.Request, id s
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save subscriptions"})
 		return
 	}
+	recordTombstoneChanges(r.Context(), s.store, subscriptions, next)
 
 	writeJSON(w, http.StatusOK, map[string]string{"status": "deleted"})
 }

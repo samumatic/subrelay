@@ -207,7 +207,12 @@ func (s *Server) pullTubeShelf(ctx context.Context, endpoint, apiKey string, rep
 		return tubeShelfPullResponse{}, fmt.Errorf("failed to load local subscriptions: %w", err)
 	}
 
-	next, skippedLocalChanges := mergeTubeShelfSubscriptions(existing, remoteResult.Subscriptions, replace)
+	tombstones, err := loadTombstoneSet(ctx, s.store)
+	if err != nil {
+		return tubeShelfPullResponse{}, fmt.Errorf("failed to load tombstones: %w", err)
+	}
+
+	next, skippedLocalChanges := mergeTubeShelfSubscriptions(existing, remoteResult.Subscriptions, replace, tombstones)
 	if replace {
 		next = carryOverGroups(existing, next)
 	}
@@ -216,6 +221,10 @@ func (s *Server) pullTubeShelf(ctx context.Context, endpoint, apiKey string, rep
 	if diffHasChanges(diff) {
 		if err := s.store.SaveSubscriptions(ctx, next); err != nil {
 			return tubeShelfPullResponse{}, fmt.Errorf("failed to save subscriptions: %w", err)
+		}
+		if replace {
+			// A replace pull is authoritative: what it imports is back.
+			clearTombstonesFor(ctx, s.store, next)
 		}
 	}
 
@@ -542,7 +551,11 @@ func normalizeTubeShelfChannelID(value string) string {
 	return trimmed
 }
 
-func mergeTubeShelfSubscriptions(existing, remote []model.Subscription, replace bool) ([]model.Subscription, int) {
+// mergeTubeShelfSubscriptions merges a TubeShelf pull into the local list.
+// An additive merge honors tombstones: deleted channels are not re-added and
+// groups the user removed a channel from are not unioned back in. A replace
+// is authoritative and ignores them.
+func mergeTubeShelfSubscriptions(existing, remote []model.Subscription, replace bool, tombstones tombstoneSet) ([]model.Subscription, int) {
 	if replace {
 		next := make([]model.Subscription, 0, len(remote))
 		for _, sub := range remote {
@@ -580,11 +593,15 @@ func mergeTubeShelfSubscriptions(existing, remote []model.Subscription, replace 
 				skippedLocalChanges++
 			}
 			// Local title/source win, but TubeShelf list membership is added.
-			if merged := unionGroups(local.Groups, remoteSub.Groups); !groupsEqual(local.Groups, merged) {
+			if merged := unionGroups(local.Groups, tombstones.filterGroups(key, remoteSub.Groups)); !groupsEqual(local.Groups, merged) {
 				local.Groups = merged
 				local.UpdatedAt = time.Now().UTC()
 				next[idx] = local
 			}
+			continue
+		}
+
+		if tombstones.channelDeleted(key) {
 			continue
 		}
 
@@ -598,7 +615,7 @@ func mergeTubeShelfSubscriptions(existing, remote []model.Subscription, replace 
 			Title:     remoteSub.Title,
 			ChannelID: remoteSub.ChannelID,
 			Source:    source,
-			Groups:    normalizeGroups(remoteSub.Groups),
+			Groups:    normalizeGroups(tombstones.filterGroups(key, remoteSub.Groups)),
 			UpdatedAt: time.Now().UTC(),
 		})
 	}

@@ -72,6 +72,15 @@ func (s *Store) initSchema(ctx context.Context) error {
 			first_seen_at TEXT NOT NULL,
 			source TEXT NOT NULL DEFAULT ''
 		);`,
+		// A tombstone is a deliberate local removal. group_name '' means the
+		// whole channel was deleted; otherwise it was removed from that group.
+		// Both keys are stored lower-cased.
+		`CREATE TABLE IF NOT EXISTS subrelay_tombstones (
+			channel_id TEXT NOT NULL,
+			group_name TEXT NOT NULL DEFAULT '',
+			deleted_at TEXT NOT NULL,
+			PRIMARY KEY (channel_id, group_name)
+		);`,
 		`CREATE TABLE IF NOT EXISTS subrelay_settings (
 			id INTEGER PRIMARY KEY CHECK (id = 1),
 			base_url TEXT NOT NULL DEFAULT '',
@@ -514,6 +523,90 @@ func (s *Store) SaveSettings(ctx context.Context, settings model.AppSettings) er
 		return fmt.Errorf("failed to save settings: %w", err)
 	}
 
+	return nil
+}
+
+func tombstoneKeys(t model.Tombstone) (string, string) {
+	return strings.ToLower(strings.TrimSpace(t.ChannelID)), strings.ToLower(strings.TrimSpace(t.Group))
+}
+
+func (s *Store) ListTombstones(ctx context.Context) ([]model.Tombstone, error) {
+	rows, err := s.db.QueryContext(ctx, `SELECT channel_id, group_name, deleted_at FROM subrelay_tombstones ORDER BY channel_id, group_name`)
+	if err != nil {
+		return nil, fmt.Errorf("failed to list tombstones: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]model.Tombstone, 0)
+	for rows.Next() {
+		var t model.Tombstone
+		var deletedAt string
+		if err := rows.Scan(&t.ChannelID, &t.Group, &deletedAt); err != nil {
+			return nil, fmt.Errorf("failed to parse tombstones: %w", err)
+		}
+		if parsed, err := time.Parse(time.RFC3339Nano, deletedAt); err == nil {
+			t.DeletedAt = parsed
+		}
+		out = append(out, t)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("failed to read tombstones: %w", err)
+	}
+	return out, nil
+}
+
+func (s *Store) AddTombstones(ctx context.Context, tombstones []model.Tombstone) error {
+	if len(tombstones) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to begin tombstone transaction: %w", err)
+	}
+	for _, t := range tombstones {
+		channel, group := tombstoneKeys(t)
+		if channel == "" {
+			continue
+		}
+		at := t.DeletedAt
+		if at.IsZero() {
+			at = time.Now()
+		}
+		if _, err := tx.ExecContext(ctx,
+			`INSERT INTO subrelay_tombstones (channel_id, group_name, deleted_at) VALUES (?, ?, ?)
+			 ON CONFLICT(channel_id, group_name) DO UPDATE SET deleted_at = excluded.deleted_at`,
+			channel, group, at.UTC().Format(time.RFC3339Nano),
+		); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("failed to save tombstone: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit tombstones: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) RemoveTombstones(ctx context.Context, tombstones []model.Tombstone) error {
+	if len(tombstones) == 0 {
+		return nil
+	}
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("failed to begin tombstone transaction: %w", err)
+	}
+	for _, t := range tombstones {
+		channel, group := tombstoneKeys(t)
+		if _, err := tx.ExecContext(ctx,
+			`DELETE FROM subrelay_tombstones WHERE channel_id = ? AND group_name = ?`, channel, group,
+		); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("failed to remove tombstone: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("failed to commit tombstones: %w", err)
+	}
 	return nil
 }
 

@@ -236,6 +236,7 @@ func importNewPipe(ctx context.Context, store store.Store, dataDir, fileName str
 				if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
 					return newPipeImportResult{}, fmt.Errorf("failed to store subscriptions")
 				}
+				clearTombstonesFor(ctx, store, importedSubs)
 			}
 			result.Applied = true
 		} else {

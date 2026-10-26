@@ -19,6 +19,15 @@ type Subscription struct {
 	UpdatedAt time.Time `json:"updatedAt"`
 }
 
+// Tombstone records a deliberate local removal so additive connector pulls do
+// not undo it. Group is empty when the whole channel was deleted; otherwise
+// the channel was removed from that group. Keys are lower-cased.
+type Tombstone struct {
+	ChannelID string    `json:"channelId"`
+	Group     string    `json:"group,omitempty"`
+	DeletedAt time.Time `json:"deletedAt"`
+}
+
 type SubscriptionVersionSummary struct {
 	ID                int64     `json:"id"`
 	CreatedAt         time.Time `json:"createdAt"`

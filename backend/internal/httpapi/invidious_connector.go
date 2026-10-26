@@ -130,7 +130,13 @@ func (s *Server) handleInvidiousPull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	next, skippedLocalChanges := mergeInvidiousSubscriptions(existing, remoteSubscriptions, payload.Replace)
+	tombstones, err := loadTombstoneSet(r.Context(), s.store)
+	if err != nil {
+		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load tombstones"})
+		return
+	}
+
+	next, skippedLocalChanges := mergeInvidiousSubscriptions(existing, remoteSubscriptions, payload.Replace, tombstones)
 	if payload.Replace {
 		// Invidious has no groups, so a replace keeps existing group assignments.
 		next = carryOverGroups(existing, next)
@@ -141,6 +147,10 @@ func (s *Server) handleInvidiousPull(w http.ResponseWriter, r *http.Request) {
 		if err := s.store.SaveSubscriptions(r.Context(), next); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save subscriptions"})
 			return
+		}
+		if payload.Replace {
+			// A replace pull is authoritative: what it imports is back.
+			clearTombstonesFor(r.Context(), s.store, next)
 		}
 	}
 
@@ -502,7 +512,10 @@ func extractChannelIDFromURL(raw string) string {
 	return candidate
 }
 
-func mergeInvidiousSubscriptions(existing, remote []model.Subscription, replace bool) ([]model.Subscription, int) {
+// mergeInvidiousSubscriptions merges an Invidious pull into the local list.
+// An additive merge skips channels the user deleted; a replace ignores
+// tombstones.
+func mergeInvidiousSubscriptions(existing, remote []model.Subscription, replace bool, tombstones tombstoneSet) ([]model.Subscription, int) {
 	if replace {
 		next := make([]model.Subscription, 0, len(remote))
 		for _, sub := range remote {
@@ -537,6 +550,9 @@ func mergeInvidiousSubscriptions(existing, remote []model.Subscription, replace 
 			if strings.TrimSpace(local.Title) != strings.TrimSpace(remoteSub.Title) || local.Source != "invidious" {
 				skippedLocalChanges++
 			}
+			continue
+		}
+		if tombstones.channelDeleted(key) {
 			continue
 		}
 		next = append(next, model.Subscription{

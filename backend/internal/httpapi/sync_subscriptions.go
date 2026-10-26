@@ -235,8 +235,20 @@ func (s *Server) importSyncSubscriptions(w http.ResponseWriter, r *http.Request)
 
 	nextSubs := parsedSubs
 	if controls.Mode == "merge" {
+		// Connectors (e.g. TubeShelf's own sync) push their full list in
+		// merge mode on every run, so honor local deletions here like an
+		// additive pull would.
+		tombstones, err := loadTombstoneSet(r.Context(), s.store)
+		if err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load deletions"})
+			return
+		}
+		incoming, skippedDeleted := tombstones.filterSubscriptions(parsedSubs)
+		if skippedDeleted > 0 {
+			warnings = append(warnings, "skipped "+itoa(skippedDeleted)+" channels deleted in SubRelay")
+		}
 		var skippedExisting int
-		nextSubs, skippedExisting = mergeImportedSubscriptions(existing, parsedSubs)
+		nextSubs, skippedExisting = mergeImportedSubscriptions(existing, incoming)
 		if skippedExisting > 0 {
 			warnings = append(warnings, "skipped "+itoa(skippedExisting)+" channels already in current list")
 		}
@@ -252,6 +264,10 @@ func (s *Server) importSyncSubscriptions(w http.ResponseWriter, r *http.Request)
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save subscriptions"})
 			return
 		}
+	}
+	if !controls.DryRun && controls.Mode != "merge" {
+		// A replace is authoritative: what it carries is deliberately back.
+		clearTombstonesFor(r.Context(), s.store, parsedSubs)
 	}
 
 	statusText := "preview"

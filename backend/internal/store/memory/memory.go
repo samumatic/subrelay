@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -21,6 +22,59 @@ type Store struct {
 	nextVersionID int64
 	settings      model.AppSettings
 	watched       map[string]struct{}
+	tombstones    map[[2]string]time.Time
+}
+
+func tombstoneKey(t model.Tombstone) [2]string {
+	return [2]string{strings.ToLower(strings.TrimSpace(t.ChannelID)), strings.ToLower(strings.TrimSpace(t.Group))}
+}
+
+func (s *Store) ListTombstones(_ context.Context) ([]model.Tombstone, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+
+	out := make([]model.Tombstone, 0, len(s.tombstones))
+	for key, at := range s.tombstones {
+		out = append(out, model.Tombstone{ChannelID: key[0], Group: key[1], DeletedAt: at})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].ChannelID != out[j].ChannelID {
+			return out[i].ChannelID < out[j].ChannelID
+		}
+		return out[i].Group < out[j].Group
+	})
+	return out, nil
+}
+
+func (s *Store) AddTombstones(_ context.Context, tombstones []model.Tombstone) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.tombstones == nil {
+		s.tombstones = make(map[[2]string]time.Time)
+	}
+	for _, t := range tombstones {
+		key := tombstoneKey(t)
+		if key[0] == "" {
+			continue
+		}
+		at := t.DeletedAt
+		if at.IsZero() {
+			at = time.Now().UTC()
+		}
+		s.tombstones[key] = at
+	}
+	return nil
+}
+
+func (s *Store) RemoveTombstones(_ context.Context, tombstones []model.Tombstone) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	for _, t := range tombstones {
+		delete(s.tombstones, tombstoneKey(t))
+	}
+	return nil
 }
 
 func New() *Store {

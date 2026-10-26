@@ -155,6 +155,7 @@ func importOPML(ctx context.Context, store store.Store, dataDir, fileName string
 			if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
 				return opmlImportResult{}, fmt.Errorf("failed to store subscriptions")
 			}
+			clearTombstonesFor(ctx, store, importedSubs)
 		}
 		applied = true
 	}

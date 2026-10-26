@@ -5,6 +5,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/samumatic/subrelay/backend/internal/model"
 )
 
 type subscriptionGroupsRequest struct {
@@ -87,6 +89,7 @@ func (s *Server) applySubscriptionGroupAction(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	before := append([]model.Subscription(nil), subscriptions...)
 	now := time.Now().UTC()
 	changed := 0
 	for idx, sub := range subscriptions {
@@ -131,6 +134,9 @@ func (s *Server) applySubscriptionGroupAction(w http.ResponseWriter, r *http.Req
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save subscriptions"})
 			return
 		}
+		// remove/delete/rename drop memberships (tombstoned so a pull can't
+		// restore them); add/rename-target are explicit and clear them.
+		recordTombstoneChanges(r.Context(), s.store, before, subscriptions)
 	}
 
 	writeJSON(w, http.StatusOK, map[string]any{

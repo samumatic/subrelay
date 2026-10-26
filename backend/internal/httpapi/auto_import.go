@@ -345,6 +345,7 @@ func importAutoParsedSubscriptions(ctx context.Context, store store.Store, dataD
 			if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
 				return autoImportResult{}, fmt.Errorf("failed to store subscriptions")
 			}
+			clearTombstonesFor(ctx, store, parsed.Subscriptions)
 		}
 		applied = true
 	}
