@@ -60,4 +60,6 @@ ENV SUBRELAY_DATA_DIR=/app/data \
   NODE_ENV=production
 USER bun
 EXPOSE 5173
+HEALTHCHECK --interval=30s --timeout=5s --start-period=20s --retries=3 \
+  CMD bun -e "const w=process.env.WEB_PORT||5173,a=process.env.PORT||8080;const r=await Promise.all([fetch('http://127.0.0.1:'+w+'/'),fetch('http://127.0.0.1:'+a+'/healthz')]);process.exit(r.every(x=>x.status<500)&&r[1].ok?0:1)" || exit 1
 CMD ["./runtime-entrypoint.sh"]

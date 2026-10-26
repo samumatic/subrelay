@@ -1,5 +1,7 @@
 services:
   subrelay:
+    init: true
+    restart: unless-stopped
     build:
       context: .
       dockerfile: Dockerfile

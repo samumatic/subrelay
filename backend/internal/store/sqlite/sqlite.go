@@ -32,7 +32,7 @@ func New(path string) (*Store, error) {
 		return nil, fmt.Errorf("failed to create sqlite dir: %w", err)
 	}
 
-	db, err := sql.Open("sqlite", path)
+	db, err := sql.Open("sqlite", "file:"+path+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open sqlite: %w", err)
 	}
@@ -50,9 +50,6 @@ func New(path string) (*Store, error) {
 
 func (s *Store) initSchema(ctx context.Context) error {
 	statements := []string{
-		`PRAGMA journal_mode = WAL;`,
-		`PRAGMA busy_timeout = 5000;`,
-		`PRAGMA foreign_keys = ON;`,
 		`CREATE TABLE IF NOT EXISTS subrelay_subscriptions (
 			id TEXT PRIMARY KEY,
 			title TEXT NOT NULL,

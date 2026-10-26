@@ -15,13 +15,15 @@
   let isUserMenuOpen = false;
   let userMenuElement;
 
-  const navItems = [
+  // Channels only calls admin-only relay routes (/api/subscriptions*).
+  const allNavItems = [
     { href: '/', label: 'Overview' },
-    { href: '/subscriptions', label: 'Channels' },
+    { href: '/subscriptions', label: 'Channels', adminOnly: true },
     { href: '/connectors', label: 'Integrations' },
     { href: '/imports', label: 'Imports' },
     { href: '/sync', label: 'Sync Jobs' }
   ];
+  $: navItems = allNavItems.filter((item) => !item.adminOnly || data?.isAdmin);
 
   const signOut = async () => {
     isUserMenuOpen = false;

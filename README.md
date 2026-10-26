@@ -19,6 +19,7 @@ services:
   subrelay:
     image: ghcr.io/samumatic/subrelay:latest
     container_name: subrelay
+    init: true
     restart: unless-stopped
     env_file: .env
     ports:

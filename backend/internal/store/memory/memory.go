@@ -3,6 +3,7 @@ package memory
 import (
 	"context"
 	"errors"
+	"fmt"
 	"sort"
 	"sync"
 	"time"
@@ -59,22 +60,38 @@ func (s *Store) ListSubscriptions(_ context.Context) ([]model.Subscription, erro
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 
-	return cloneSubscriptions(s.subscriptions), nil
+	out := cloneSubscriptions(s.subscriptions)
+	sort.SliceStable(out, func(i, j int) bool {
+		return out[i].UpdatedAt.After(out[j].UpdatedAt)
+	})
+	return out, nil
 }
 
 func (s *Store) SaveSubscriptions(_ context.Context, subscriptions []model.Subscription) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	s.subscriptions = cloneSubscriptions(subscriptions)
+	cloned := cloneSubscriptions(subscriptions)
+	now := time.Now().UTC()
+	seen := make(map[string]struct{}, len(cloned))
+	for i := range cloned {
+		if _, dup := seen[cloned[i].ChannelID]; dup {
+			return fmt.Errorf("duplicate channel_id %q", cloned[i].ChannelID)
+		}
+		seen[cloned[i].ChannelID] = struct{}{}
+		if cloned[i].UpdatedAt.IsZero() {
+			cloned[i].UpdatedAt = now
+		}
+	}
+	s.subscriptions = cloned
 
 	version := model.SubscriptionVersion{
 		SubscriptionVersionSummary: model.SubscriptionVersionSummary{
 			ID:                s.nextVersionID,
 			CreatedAt:         time.Now().UTC(),
-			SubscriptionCount: len(subscriptions),
+			SubscriptionCount: len(cloned),
 		},
-		Subscriptions: cloneSubscriptions(subscriptions),
+		Subscriptions: cloneSubscriptions(cloned),
 	}
 	s.nextVersionID++
 	s.versions = append(s.versions, version)

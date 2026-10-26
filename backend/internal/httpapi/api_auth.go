@@ -26,7 +26,7 @@ type apiKeyIdentity struct {
 }
 
 func newAPIAuthenticator(dbPath, internalSecret string) (*apiAuthenticator, error) {
-	db, err := sql.Open("sqlite", dbPath)
+	db, err := sql.Open("sqlite", "file:"+dbPath+"?_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)")
 	if err != nil {
 		return nil, fmt.Errorf("failed to open auth sqlite: %w", err)
 	}
@@ -47,8 +47,6 @@ func newAPIAuthenticator(dbPath, internalSecret string) (*apiAuthenticator, erro
 
 func (a *apiAuthenticator) initSchema(ctx context.Context) error {
 	statements := []string{
-		`PRAGMA journal_mode = WAL;`,
-		`PRAGMA busy_timeout = 5000;`,
 		`CREATE TABLE IF NOT EXISTS subrelay_api_keys (
 			id TEXT PRIMARY KEY,
 			userId TEXT NOT NULL,

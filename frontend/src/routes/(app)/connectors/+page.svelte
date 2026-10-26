@@ -145,7 +145,9 @@
     noticeMessage = message;
   };
 
-  const applyUserConnectorPayload = (payload) => {
+  // sentConfig: JSON of the config the request carried. If the user edited the
+  // form meanwhile, keep their edits (lastSaved still moves so autosave re-fires).
+  const applyUserConnectorPayload = (payload, sentConfig = null) => {
     const settings = payload?.settings ?? payload;
     availability = {
       newpipe:
@@ -161,7 +163,7 @@
           ? Boolean(payload.availability.tubeshelf)
           : availability.tubeshelf
     };
-    connectorConfig = {
+    const savedConfig = {
       newpipe: {
         enabled: Boolean(settings?.newpipe?.enabled)
       },
@@ -175,8 +177,11 @@
         syncWatched: settings?.tubeshelf?.syncWatched !== false
       }
     };
+    if (sentConfig === null || JSON.stringify(connectorConfig) === sentConfig) {
+      connectorConfig = savedConfig;
+    }
     tubeshelfHasApiKey = Boolean(settings?.tubeshelf?.hasApiKey);
-    lastSavedConnectorConfig = JSON.stringify(connectorConfig);
+    lastSavedConnectorConfig = JSON.stringify(savedConfig);
     connectorStateLoaded = true;
   };
 
@@ -191,6 +196,7 @@
     }
 
     tubeshelfKeySaving = true;
+    const sentConfig = JSON.stringify(connectorConfig);
     try {
       const res = await fetch('/api/user/connectors', {
         method: 'PUT',
@@ -206,7 +212,7 @@
       if (!res.ok) {
         throw new Error(payload?.error || 'Failed to save the TubeShelf API key.');
       }
-      applyUserConnectorPayload(payload);
+      applyUserConnectorPayload(payload, sentConfig);
       tubeshelfApiKeyInput = '';
       setNotice('success', clear ? 'TubeShelf API key removed.' : 'TubeShelf API key saved.');
     } catch (error) {
@@ -238,11 +244,12 @@
       setNotice('idle', '');
     }
 
+    const sentConfig = JSON.stringify(connectorConfig);
     try {
       const res = await fetch('/api/user/connectors', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(connectorConfig)
+        body: sentConfig
       });
       const payload = await res.json();
 
@@ -250,7 +257,7 @@
         throw new Error(payload?.error || 'Failed to save integration settings.');
       }
 
-      applyUserConnectorPayload(payload);
+      applyUserConnectorPayload(payload, sentConfig);
 
       if (!fromAuto) {
         setNotice('success', 'Integration settings saved.');

@@ -27,6 +27,9 @@ bin/
 *.db-journal
 *.sqlite
 *.sqlite3
+*.sqlite-wal
+*.sqlite-shm
+backend/backend/
 
 # Local app data and samples
 sample/

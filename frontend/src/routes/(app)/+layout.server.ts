@@ -1,5 +1,6 @@
 import { redirect } from '@sveltejs/kit';
 import { isSetupRequired } from '$lib/auth';
+import { isAdminUser } from '$lib/user-management.server';
 import { getUserConnectorSettings } from '$lib/user-connectors.server';
 import {
   applyAvailabilityToUserConnectors,
@@ -26,6 +27,7 @@ export const load = async ({ locals, url }) => {
 
   return {
     user: locals.user,
+    isAdmin: await isAdminUser(locals.user?.id),
     connectorSettings,
     integrationAvailability
   };

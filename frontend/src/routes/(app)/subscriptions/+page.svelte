@@ -590,8 +590,10 @@
   };
 
   const csvCell = (value) => {
-    const text = String(value ?? '');
-    if (!/[",\n]/.test(text)) return text;
+    let text = String(value ?? '');
+    // Neutralise spreadsheet formula injection.
+    if (/^[=+\-@\t\r]/.test(text)) text = `'${text}`;
+    if (!/[",\r\n]/.test(text)) return text;
     return `"${text.replaceAll('"', '""')}"`;
   };
 
@@ -655,7 +657,7 @@
     return `https://www.youtube.com/channel/${id}`;
   };
 
-  const sortComparator = (a, b) => {
+  const sortComparator = (a, b, sortBy, sortDir) => {
     const direction = sortDir === 'asc' ? 1 : -1;
     const aName = displayName(a).toLowerCase();
     const bName = displayName(b).toLowerCase();
@@ -685,6 +687,9 @@
     }
     return result * direction;
   };
+
+  const sortSubscriptions = (items, by, dir) =>
+    [...items].sort((a, b) => sortComparator(a, b, by, dir));
 
   const showSampleNames = (items = [], mapper = (it) => displayName(it)) =>
     items
@@ -889,7 +894,7 @@
     return matchesSearch && matchesSource && matchesGroup && matchesSelection;
   });
 
-  $: sortedSubscriptions = [...filteredSubscriptions].sort(sortComparator);
+  $: sortedSubscriptions = sortSubscriptions(filteredSubscriptions, sortBy, sortDir);
   $: totalPages = Math.max(1, Math.ceil(sortedSubscriptions.length / pageSize));
   $: pageOptions = Array.from({ length: totalPages }, (_, index) => index + 1);
   $: page = Math.min(page, totalPages);
