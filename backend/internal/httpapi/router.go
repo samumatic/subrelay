@@ -18,6 +18,11 @@ type Server struct {
 	dataDir string
 	auth    *apiAuthenticator
 
+	// subsMu serializes every load-modify-save of the subscription list, so
+	// concurrent handlers and the scheduler can't overwrite each other. Never
+	// hold it across outbound network calls.
+	subsMu sync.Mutex
+
 	schedulerMu     sync.Mutex
 	schedulerStatus map[string]syncRunStatus
 

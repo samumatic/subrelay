@@ -78,6 +78,9 @@ func (s *Server) applySubscriptionGroupAction(w http.ResponseWriter, r *http.Req
 		return
 	}
 
+	s.subsMu.Lock()
+	defer s.subsMu.Unlock()
+
 	subscriptions, err := s.store.ListSubscriptions(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load subscriptions"})

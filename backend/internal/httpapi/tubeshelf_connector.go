@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -162,7 +163,12 @@ func (s *Server) handleTubeShelfPull(w http.ResponseWriter, r *http.Request) {
 
 	response, err := s.pullTubeShelf(r.Context(), endpoint, userConfig.APIKey, payload.Replace)
 	if err != nil {
-		writeJSON(w, http.StatusBadGateway, map[string]string{"error": err.Error()})
+		status := http.StatusInternalServerError
+		var upstreamErr upstreamError
+		if errors.As(err, &upstreamErr) {
+			status = http.StatusBadGateway
+		}
+		writeJSON(w, status, map[string]string{"error": err.Error()})
 		return
 	}
 	response.Watched = watched
@@ -173,6 +179,13 @@ func (s *Server) handleTubeShelfPull(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, response)
 }
 
+// upstreamError marks a failure talking to the remote TubeShelf (mapped to
+// 502), as opposed to a local load/save failure (500).
+type upstreamError struct{ err error }
+
+func (e upstreamError) Error() string { return e.err.Error() }
+func (e upstreamError) Unwrap() error { return e.err }
+
 // pullTubeShelf fetches the given TubeShelf endpoint and merges it into the
 // canonical subscription list. It backs both the interactive pull handler and
 // the background scheduler, so behavior (additive merge unless replace is
@@ -180,8 +193,14 @@ func (s *Server) handleTubeShelfPull(w http.ResponseWriter, r *http.Request) {
 func (s *Server) pullTubeShelf(ctx context.Context, endpoint, apiKey string, replace bool) (tubeShelfPullResponse, error) {
 	remoteResult, err := fetchTubeShelfSubscriptions(ctx, endpoint, apiKey)
 	if err != nil {
-		return tubeShelfPullResponse{}, err
+		return tubeShelfPullResponse{}, upstreamError{err: err}
 	}
+	if replace && len(remoteResult.Subscriptions) == 0 {
+		return tubeShelfPullResponse{}, upstreamError{err: errors.New("tubeshelf returned no subscriptions; refusing to replace local list")}
+	}
+
+	s.subsMu.Lock()
+	defer s.subsMu.Unlock()
 
 	existing, err := s.store.ListSubscriptions(ctx)
 	if err != nil {
@@ -194,8 +213,10 @@ func (s *Server) pullTubeShelf(ctx context.Context, endpoint, apiKey string, rep
 	}
 	diff := computeSubscriptionDiff(existing, next)
 
-	if err := s.store.SaveSubscriptions(ctx, next); err != nil {
-		return tubeShelfPullResponse{}, fmt.Errorf("failed to save subscriptions: %w", err)
+	if diffHasChanges(diff) {
+		if err := s.store.SaveSubscriptions(ctx, next); err != nil {
+			return tubeShelfPullResponse{}, fmt.Errorf("failed to save subscriptions: %w", err)
+		}
 	}
 
 	response := tubeShelfPullResponse{

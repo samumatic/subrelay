@@ -105,7 +105,9 @@ func (s *Server) handleAutoImport(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "opml import is disabled by admin"})
 			return
 		}
+		s.subsMu.Lock()
 		result, err := importOPML(r.Context(), s.store, s.dataDir, header.Filename, header.Size, reader, settings.AutoMergeImports)
+		s.subsMu.Unlock()
 		if err != nil {
 			writeClientError(err)
 			return
@@ -117,7 +119,9 @@ func (s *Server) handleAutoImport(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "app backup imports are disabled by admin"})
 			return
 		}
+		s.subsMu.Lock()
 		result, err := importNewPipe(r.Context(), s.store, s.dataDir, header.Filename, header.Size, reader, settings.AutoMergeImports)
+		s.subsMu.Unlock()
 		if err != nil {
 			writeClientError(err)
 			return
@@ -149,7 +153,9 @@ func (s *Server) handleAutoImport(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "opml import is disabled by admin"})
 			return
 		}
+		s.subsMu.Lock()
 		result, err := importOPML(r.Context(), s.store, s.dataDir, header.Filename, header.Size, bytes.NewReader(payload), settings.AutoMergeImports)
+		s.subsMu.Unlock()
 		if err != nil {
 			writeClientError(err)
 			return
@@ -161,7 +167,9 @@ func (s *Server) handleAutoImport(w http.ResponseWriter, r *http.Request) {
 			writeJSON(w, http.StatusForbidden, map[string]string{"error": "app backup imports are disabled by admin"})
 			return
 		}
+		s.subsMu.Lock()
 		result, err := importNewPipe(r.Context(), s.store, s.dataDir, header.Filename, header.Size, bytes.NewReader(payload), settings.AutoMergeImports)
+		s.subsMu.Unlock()
 		if err != nil {
 			writeClientError(err)
 			return
@@ -178,7 +186,9 @@ func (s *Server) handleAutoImport(w http.ResponseWriter, r *http.Request) {
 			writeClientError(err)
 			return
 		}
+		s.subsMu.Lock()
 		result, err := importAutoParsedSubscriptions(r.Context(), s.store, s.dataDir, header.Filename, header.Size, payload, parsed, settings.AutoMergeImports)
+		s.subsMu.Unlock()
 		if err != nil {
 			writeClientError(err)
 			return
@@ -331,8 +341,10 @@ func importAutoParsedSubscriptions(ctx context.Context, store store.Store, dataD
 
 	applied := false
 	if applyImmediately {
-		if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
-			return autoImportResult{}, fmt.Errorf("failed to store subscriptions")
+		if diffHasChanges(diff) {
+			if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
+				return autoImportResult{}, fmt.Errorf("failed to store subscriptions")
+			}
 		}
 		applied = true
 	}

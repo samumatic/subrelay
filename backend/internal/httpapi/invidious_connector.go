@@ -116,6 +116,14 @@ func (s *Server) handleInvidiousPull(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	if payload.Replace && len(remoteSubscriptions) == 0 {
+		writeJSON(w, http.StatusBadGateway, map[string]string{"error": "invidious returned no subscriptions; refusing to replace local list"})
+		return
+	}
+
+	s.subsMu.Lock()
+	defer s.subsMu.Unlock()
+
 	existing, err := s.store.ListSubscriptions(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load local subscriptions"})
@@ -129,9 +137,11 @@ func (s *Server) handleInvidiousPull(w http.ResponseWriter, r *http.Request) {
 	}
 	diff := computeSubscriptionDiff(existing, next)
 
-	if err := s.store.SaveSubscriptions(r.Context(), next); err != nil {
-		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save subscriptions"})
-		return
+	if diffHasChanges(diff) {
+		if err := s.store.SaveSubscriptions(r.Context(), next); err != nil {
+			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save subscriptions"})
+			return
+		}
 	}
 
 	response := invidiousPullResponse{
@@ -200,56 +210,29 @@ func (s *Server) handleInvidiousPush(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	localMap := make(map[string]model.Subscription, len(localSubscriptions))
-	remoteMap := make(map[string]model.Subscription, len(remoteSubscriptions))
-
-	skippedUnsupported := 0
+	subscribe, unsubscribe, skippedUnsupported := planInvidiousPush(localSubscriptions, remoteSubscriptions, payload.Prune)
 	warnings := make([]string, 0)
-
-	for _, sub := range localSubscriptions {
-		id, ok := invidiousChannelID(sub.ChannelID)
-		if !ok {
-			skippedUnsupported++
-			continue
-		}
-		localMap[strings.ToLower(id)] = sub
-	}
-	for _, sub := range remoteSubscriptions {
-		id, ok := invidiousChannelID(sub.ChannelID)
-		if !ok {
-			continue
-		}
-		remoteMap[strings.ToLower(id)] = sub
-	}
 
 	added := 0
 	removed := 0
 	failed := 0
 
-	for key := range localMap {
-		if _, exists := remoteMap[key]; exists {
-			continue
-		}
-		if err := mutateInvidiousSubscription(r.Context(), instance, token, key, http.MethodPost); err != nil {
+	for _, id := range subscribe {
+		if err := mutateInvidiousSubscription(r.Context(), instance, token, id, http.MethodPost); err != nil {
 			failed++
-			warnings = append(warnings, fmt.Sprintf("failed to subscribe %s: %v", key, err))
+			warnings = append(warnings, fmt.Sprintf("failed to subscribe %s: %v", id, err))
 			continue
 		}
 		added++
 	}
 
-	if payload.Prune {
-		for key := range remoteMap {
-			if _, exists := localMap[key]; exists {
-				continue
-			}
-			if err := mutateInvidiousSubscription(r.Context(), instance, token, key, http.MethodDelete); err != nil {
-				failed++
-				warnings = append(warnings, fmt.Sprintf("failed to unsubscribe %s: %v", key, err))
-				continue
-			}
-			removed++
+	for _, id := range unsubscribe {
+		if err := mutateInvidiousSubscription(r.Context(), instance, token, id, http.MethodDelete); err != nil {
+			failed++
+			warnings = append(warnings, fmt.Sprintf("failed to unsubscribe %s: %v", id, err))
+			continue
 		}
+		removed++
 	}
 
 	response := invidiousPushResponse{
@@ -267,6 +250,40 @@ func (s *Server) handleInvidiousPush(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, http.StatusOK, response)
+}
+
+// planInvidiousPush returns the channel ids to subscribe to (local-only) and,
+// when prune is set, to unsubscribe from (remote-only). Ids are compared
+// case-insensitively but returned as-is, since YouTube ids are case-sensitive.
+func planInvidiousPush(local, remote []model.Subscription, prune bool) (subscribe, unsubscribe []string, skippedUnsupported int) {
+	localMap := make(map[string]string, len(local))
+	remoteMap := make(map[string]string, len(remote))
+	for _, sub := range local {
+		id, ok := invidiousChannelID(sub.ChannelID)
+		if !ok {
+			skippedUnsupported++
+			continue
+		}
+		localMap[strings.ToLower(id)] = id
+	}
+	for _, sub := range remote {
+		if id, ok := invidiousChannelID(sub.ChannelID); ok {
+			remoteMap[strings.ToLower(id)] = id
+		}
+	}
+	for key, id := range localMap {
+		if _, exists := remoteMap[key]; !exists {
+			subscribe = append(subscribe, id)
+		}
+	}
+	if prune {
+		for key, id := range remoteMap {
+			if _, exists := localMap[key]; !exists {
+				unsubscribe = append(unsubscribe, id)
+			}
+		}
+	}
+	return subscribe, unsubscribe, skippedUnsupported
 }
 
 func (s *Server) resolveInvidiousConnection(requestInstance, requestToken string) (string, string, error) {

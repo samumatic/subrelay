@@ -20,6 +20,9 @@ type Store struct {
 	db *sql.DB
 }
 
+// maxSubscriptionVersions is how many history snapshots SaveSubscriptions keeps.
+const maxSubscriptionVersions = 200
+
 func New(path string) (*Store, error) {
 	if path == "" {
 		return nil, fmt.Errorf("sqlite path is required")
@@ -250,6 +253,17 @@ func (s *Store) SaveSubscriptions(ctx context.Context, subscriptions []model.Sub
 	); err != nil {
 		_ = tx.Rollback()
 		return fmt.Errorf("failed to write subscription version: %w", err)
+	}
+
+	// Keep only the newest versions so history can't grow without bound.
+	if _, err := tx.ExecContext(
+		ctx,
+		`DELETE FROM subrelay_subscription_versions
+		 WHERE id NOT IN (SELECT id FROM subrelay_subscription_versions ORDER BY id DESC LIMIT ?)`,
+		maxSubscriptionVersions,
+	); err != nil {
+		_ = tx.Rollback()
+		return fmt.Errorf("failed to prune subscription versions: %w", err)
 	}
 
 	if err := tx.Commit(); err != nil {

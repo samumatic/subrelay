@@ -10,6 +10,9 @@ import (
 	"github.com/samumatic/subrelay/backend/internal/model"
 )
 
+// maxSubscriptionVersions is how many history snapshots SaveSubscriptions keeps.
+const maxSubscriptionVersions = 200
+
 type Store struct {
 	mu            sync.RWMutex
 	subscriptions []model.Subscription
@@ -75,6 +78,9 @@ func (s *Store) SaveSubscriptions(_ context.Context, subscriptions []model.Subsc
 	}
 	s.nextVersionID++
 	s.versions = append(s.versions, version)
+	if len(s.versions) > maxSubscriptionVersions {
+		s.versions = append([]model.SubscriptionVersion(nil), s.versions[len(s.versions)-maxSubscriptionVersions:]...)
+	}
 	return nil
 }
 

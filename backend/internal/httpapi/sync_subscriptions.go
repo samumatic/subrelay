@@ -224,6 +224,9 @@ func (s *Server) importSyncSubscriptions(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	s.subsMu.Lock()
+	defer s.subsMu.Unlock()
+
 	existing, err := s.store.ListSubscriptions(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load current subscriptions"})
@@ -240,11 +243,11 @@ func (s *Server) importSyncSubscriptions(w http.ResponseWriter, r *http.Request)
 	} else {
 		// A replace from a group-unaware client keeps existing groups for the
 		// channels that remain; a payload that carries groups is authoritative.
-		nextSubs = carryOverGroups(existing, nextSubs)
+		nextSubs = uniqueSubscriptionIDs(carryOverGroups(existing, nextSubs))
 	}
 
 	diff := computeSubscriptionDiff(existing, nextSubs)
-	if !controls.DryRun {
+	if !controls.DryRun && diffHasChanges(diff) {
 		if err := s.store.SaveSubscriptions(r.Context(), nextSubs); err != nil {
 			writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to save subscriptions"})
 			return

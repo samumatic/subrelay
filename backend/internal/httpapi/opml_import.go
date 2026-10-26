@@ -80,7 +80,9 @@ func (s *Server) handleOPMLImport(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
+	s.subsMu.Lock()
 	result, err := importOPML(r.Context(), s.store, s.dataDir, header.Filename, header.Size, file, settings.AutoMergeImports)
+	s.subsMu.Unlock()
 	if err != nil {
 		status := http.StatusInternalServerError
 		var clientErr clientError
@@ -149,8 +151,10 @@ func importOPML(ctx context.Context, store store.Store, dataDir, fileName string
 	diff := computeSubscriptionDiff(existing, nextSubs)
 	applied := false
 	if applyImmediately {
-		if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
-			return opmlImportResult{}, fmt.Errorf("failed to store subscriptions")
+		if diffHasChanges(diff) {
+			if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
+				return opmlImportResult{}, fmt.Errorf("failed to store subscriptions")
+			}
 		}
 		applied = true
 	}

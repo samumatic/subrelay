@@ -120,6 +120,9 @@ func (s *Server) handleSubscriptionRestore(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
+	s.subsMu.Lock()
+	defer s.subsMu.Unlock()
+
 	current, err := s.store.ListSubscriptions(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load current subscriptions"})
@@ -171,6 +174,9 @@ func (s *Server) createSubscription(w http.ResponseWriter, r *http.Request) {
 		title = channelID
 	}
 
+	s.subsMu.Lock()
+	defer s.subsMu.Unlock()
+
 	subscriptions, err := s.store.ListSubscriptions(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load subscriptions"})
@@ -211,6 +217,9 @@ func (s *Server) updateSubscription(w http.ResponseWriter, r *http.Request, id s
 		writeJSON(w, http.StatusBadRequest, map[string]string{"error": "invalid payload"})
 		return
 	}
+
+	s.subsMu.Lock()
+	defer s.subsMu.Unlock()
 
 	subscriptions, err := s.store.ListSubscriptions(r.Context())
 	if err != nil {
@@ -266,6 +275,9 @@ func (s *Server) updateSubscription(w http.ResponseWriter, r *http.Request, id s
 }
 
 func (s *Server) deleteSubscription(w http.ResponseWriter, r *http.Request, id string) {
+	s.subsMu.Lock()
+	defer s.subsMu.Unlock()
+
 	subscriptions, err := s.store.ListSubscriptions(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "failed to load subscriptions"})

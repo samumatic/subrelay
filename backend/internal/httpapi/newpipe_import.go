@@ -107,7 +107,9 @@ func (s *Server) handleNewPipeImport(w http.ResponseWriter, r *http.Request) {
 	}
 	defer file.Close()
 
+	s.subsMu.Lock()
 	result, err := importNewPipe(r.Context(), s.store, s.dataDir, header.Filename, header.Size, file, settings.AutoMergeImports)
+	s.subsMu.Unlock()
 	if err != nil {
 		status := http.StatusInternalServerError
 		var clientErr clientError
@@ -230,8 +232,10 @@ func importNewPipe(ctx context.Context, store store.Store, dataDir, fileName str
 		result.TableCounts = tableCounts
 
 		if applyImmediately {
-			if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
-				return newPipeImportResult{}, fmt.Errorf("failed to store subscriptions")
+			if diffHasChanges(diff) {
+				if err := store.SaveSubscriptions(ctx, nextSubs); err != nil {
+					return newPipeImportResult{}, fmt.Errorf("failed to store subscriptions")
+				}
 			}
 			result.Applied = true
 		} else {
@@ -699,7 +703,9 @@ func mergeImportedSubscriptions(existing, imported []model.Subscription) ([]mode
 	merged = append(merged, existing...)
 
 	indexByKey := make(map[string]int, len(existing)+len(imported))
+	usedIDs := make(map[string]bool, len(existing)+len(imported))
 	for i, sub := range existing {
+		usedIDs[sub.ID] = true
 		key := subscriptionKey(sub)
 		if key == "" {
 			continue
@@ -725,11 +731,34 @@ func mergeImportedSubscriptions(existing, imported []model.Subscription) ([]mode
 			}
 			continue
 		}
+		// Importer ids can be deterministic (NewPipe), so a repeat import would
+		// collide with the id of an already-saved row.
+		if sub.ID == "" || usedIDs[sub.ID] {
+			sub.ID = newSubscriptionID()
+		}
+		usedIDs[sub.ID] = true
 		indexByKey[key] = len(merged)
 		merged = append(merged, sub)
 	}
 
 	return merged, skippedExisting
+}
+
+// uniqueSubscriptionIDs gives a fresh id to any subscription whose id is empty
+// or already used earlier in the list, since ids are the table primary key.
+func uniqueSubscriptionIDs(subs []model.Subscription) []model.Subscription {
+	seen := make(map[string]bool, len(subs))
+	for i := range subs {
+		if subs[i].ID == "" || seen[subs[i].ID] {
+			subs[i].ID = newSubscriptionID()
+		}
+		seen[subs[i].ID] = true
+	}
+	return subs
+}
+
+func diffHasChanges(diff subscriptionDiff) bool {
+	return diff.Summary.Added > 0 || diff.Summary.Removed > 0 || diff.Summary.Updated > 0
 }
 
 func computeSubscriptionDiff(existing, imported []model.Subscription) subscriptionDiff {
