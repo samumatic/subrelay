@@ -26,7 +26,7 @@ It never removes many channels without asking, and everything in the history can
 ```yaml
 services:
   subrelay:
-    image: ghcr.io/samumatic/subrelay:dev
+    image: ghcr.io/samumatic/subrelay:latest
     container_name: subrelay
     restart: unless-stopped
     ports:
