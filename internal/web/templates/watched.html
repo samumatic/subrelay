@@ -1,0 +1,17 @@
+{{define "title"}}Watched · SubRelay{{end}}
+{{define "main"}}
+<div class="head"><div><h1>{{if .Total}}{{n .Total "video"}} watched{{else}}Watched{{end}}</h1><p>{{if .From}}From {{range $i, $p := .From}}{{if $i}}, {{end}}<a href="/places/{{.ID}}">{{.Name}}</a>{{if .Paused}} (paused){{else if .LastAt}}, checked {{ago .LastAt}}{{end}}{{end}}. {{if .Total}}SubRelay keeps its own copy, also when you clear the history there.{{end}}{{else if .Total}}No place sends watched videos at the moment. These stay here.{{else}}The videos you finished, kept next to the channels you follow.{{end}}</p></div>
+{{if .Total}}<form class="find" action="/watched" role="search">{{icon "search"}}<label class="sr" for="find">Find a watched video</label><input id="find" name="find" type="search" value="{{.Find}}" placeholder="Find a video or channel" autocomplete="off"></form>{{end}}</div>
+{{range .From}}{{if .WatchedError}}<p class="note"><b>{{.Name}}:</b> {{sentence .WatchedError}} Your channels are not affected.</p>{{end}}{{end}}
+{{range .Days}}<section class="day"><h2>{{.Name}}</h2><ul class="films">
+{{range .Videos}}<li><time datetime="{{iso .WatchedAt}}">{{.Clock}}</time>{{template "pic" .Pic}}
+<div class="grow"><a href="https://www.youtube.com/watch?v={{.ID}}" target="_blank" rel="noopener noreferrer">{{or .Title .ID}}</a>{{if or .Channel .Length}}<div class="mut small">{{.Channel}}{{if and .Channel .Length}} · {{end}}{{.Length}}</div>{{end}}</div>
+<form method="post" action="/watched/{{.ID}}/remove"><button class="iconbtn" aria-label="Take out {{or .Title .ID}}" title="Take out">{{icon "x"}}</button></form></li>
+{{end}}</ul></section>{{else}}
+{{if .Find}}<p class="none">No watched video matches “{{.Find}}”. <a href="/watched">Show all</a></p>
+{{else if .From}}<p class="none">Nothing here yet. Videos you finish show up after the next sync.</p>
+{{else if .Can}}<p class="none">{{range .Can}}Open <a href="/places/{{.ID}}">{{.Name}}</a> and tick “Bring in watched videos”.<br>{{end}}</p>
+{{else}}<p class="none"><a href="/connect/tubeshelf">Connect TubeShelf</a> to bring in what you watched.</p>{{end}}{{end}}
+{{if .More}}<p class="sect"><a class="btn" href="{{.More}}">Older</a></p>{{end}}
+{{if and .Total .First (not .Find)}}<form class="sect" method="post" action="/watched/clear" data-ask="Empty this list?|This cannot be undone. The history in your places stays as it is, and these videos only come back when you play them again."><button class="btn danger">Empty this list</button></form>{{end}}
+{{end}}

@@ -348,20 +348,25 @@ type EventView struct {
 	Long  bool // more changes than the summary names
 }
 
+// dayName is how a page calls the day of at.
+func dayName(at, now time.Time) string {
+	switch {
+	case at.Format(time.DateOnly) == now.Format(time.DateOnly):
+		return "Today"
+	case at.Format(time.DateOnly) == now.AddDate(0, 0, -1).Format(time.DateOnly):
+		return "Yesterday"
+	case at.Year() != now.Year():
+		return at.Format("2 January 2006")
+	}
+	return at.Format("Monday, 2 January")
+}
+
 func (s *Server) days(events []relay.Event, zone *time.Location, kinds map[string]string) []Day {
 	var out []Day
 	now := time.Now().In(zone)
 	for _, e := range events {
 		at := time.Unix(e.At, 0).In(zone)
-		name := at.Format("Monday, 2 January")
-		switch {
-		case at.Format(time.DateOnly) == now.Format(time.DateOnly):
-			name = "Today"
-		case at.Format(time.DateOnly) == now.AddDate(0, 0, -1).Format(time.DateOnly):
-			name = "Yesterday"
-		case at.Year() != now.Year():
-			name = at.Format("2 January 2006")
-		}
+		name := dayName(at, now)
 		if len(out) == 0 || out[len(out)-1].Name != name {
 			out = append(out, Day{Name: name})
 		}

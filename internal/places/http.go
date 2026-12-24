@@ -73,43 +73,54 @@ type api struct {
 }
 
 func (a api) call(ctx context.Context, method, path string, body any) (int, []byte, error) {
+	status, _, raw, err := a.request(ctx, method, path, body, "")
+	return status, raw, err
+}
+
+// request is call with the answer's headers. With a tag from an earlier answer
+// the status is 304 when nothing changed.
+func (a api) request(ctx context.Context, method, path string, body any, tag string) (int, http.Header, []byte, error) {
 	var rd io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
 		if err != nil {
-			return 0, nil, err
+			return 0, nil, nil, err
 		}
 		rd = bytes.NewReader(raw)
 	}
 	req, err := http.NewRequestWithContext(ctx, method, a.base+path, rd)
 	if err != nil {
-		return 0, nil, err
+		return 0, nil, nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+a.key)
 	// Invidious wants the type even on a POST with no body.
 	if method != http.MethodGet {
 		req.Header.Set("Content-Type", "application/json")
 	}
+	if tag != "" {
+		req.Header.Set("If-None-Match", tag)
+	}
 	res, err := a.hc.Do(req)
 	if err != nil {
-		return 0, nil, reach(a.name, err)
+		return 0, nil, nil, reach(a.name, err)
 	}
 	defer res.Body.Close()
 	raw, err := io.ReadAll(io.LimitReader(res.Body, maxBody))
 	if err != nil {
-		return 0, nil, reach(a.name, err)
+		return 0, nil, nil, reach(a.name, err)
 	}
 	switch c := res.StatusCode; {
 	case c == http.StatusUnauthorized || c == http.StatusForbidden:
-		return c, raw, fmt.Errorf("%s: %w", a.name, ErrAuth)
+		return c, res.Header, raw, fmt.Errorf("%s: %w", a.name, ErrAuth)
+	case c == http.StatusNotModified && tag != "":
 	case c >= 300 && c < 400:
-		return c, raw, fmt.Errorf("%s sent SubRelay on to %s; use the address it really has, or let its API past the login page", a.name, res.Header.Get("Location"))
+		return c, res.Header, raw, fmt.Errorf("%s sent SubRelay on to %s; use the address it really has, or let its API past the login page", a.name, res.Header.Get("Location"))
 	case c == http.StatusTooManyRequests:
-		return c, raw, &Later{time.Now().Add(time.Hour), a.name + " asked SubRelay to slow down"}
+		return c, res.Header, raw, &Later{time.Now().Add(time.Hour), a.name + " asked SubRelay to slow down"}
 	case c == http.StatusBadGateway || c == http.StatusServiceUnavailable || c == http.StatusGatewayTimeout:
-		return c, raw, fmt.Errorf("%s is not running right now (%s)", a.name, res.Status)
+		return c, res.Header, raw, fmt.Errorf("%s is not running right now (%s)", a.name, res.Status)
 	}
-	return res.StatusCode, raw, nil
+	return res.StatusCode, res.Header, raw, nil
 }
 
 // reach says in plain words why a server could not be reached.

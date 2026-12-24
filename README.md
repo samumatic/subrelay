@@ -17,6 +17,8 @@ SubRelay holds your list, independent of any platform. Connect the places you wa
 | FreshRSS, Miniflux and other readers | a private live link (OPML) |
 | Your scripts | [a small API](docs/api.md) |
 
+It can also keep a copy of the videos you finished in TubeShelf (newer than 2.1), on a page of their own. That only goes one way: nothing changes in TubeShelf's history.
+
 It never removes many channels without asking, and everything in the history can be undone.
 
 ## Start

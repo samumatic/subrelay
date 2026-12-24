@@ -7,6 +7,7 @@ Make a key under **Settings, API keys**. Send it as `Authorization: Bearer <key>
 | `GET /api/subscriptions` | The list: `channelId`, `title`, `url`, `groups` |
 | `POST /api/subscriptions` | Follow a channel: `{"channel": "<id, @handle or link>", "groups": ["Music"]}`. 201 when it is new, 200 when you follow it already |
 | `DELETE /api/subscriptions/<channel id>` | Unfollow. 204, also when it was not there |
+| `GET /api/watched` | The videos you finished, newest first: `id`, `title`, `channelId`, `channel`, `duration` in seconds, `watchedAt` in unix seconds. Send the `ETag` back as `If-None-Match` to get `304` while nothing changed |
 | `GET /api/sync/subscriptions` | The whole list, see below |
 | `POST /api/sync/subscriptions` | Send a whole list, see below |
 | `POST /api/imports/auto` | Upload any file the web page takes: multipart, field `file`. `?dryRun=1` only counts |

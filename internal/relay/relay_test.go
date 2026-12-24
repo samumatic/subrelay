@@ -88,6 +88,21 @@ type fake struct {
 	limit   int
 	adds    int
 	flicker []string // left out by List although subscribed
+
+	seen    map[string]int64 // watched videos and when
+	seenTag string           // answers "nothing changed" to this one
+	seenErr error
+}
+
+func (f *fake) Watched(_ context.Context, tag string) ([]places.Video, string, error) {
+	if f.seenErr != nil || tag != "" && tag == f.seenTag {
+		return nil, tag, f.seenErr
+	}
+	out := []places.Video{}
+	for id, at := range f.seen {
+		out = append(out, places.Video{ID: id, Title: "V" + id[:1], Channel: "C", Seconds: 60, WatchedAt: at})
+	}
+	return out, f.seenTag, nil
 }
 
 func (f *fake) List(context.Context) ([]places.Entry, error) {
@@ -424,5 +439,99 @@ func TestFiles(t *testing.T) {
 	}
 	if r = upload(p, "x"); r.Doubtful {
 		t.Errorf("two of three removals of a short list are doubtful: %+v", r)
+	}
+}
+
+func vid(s string) string { return strings.Repeat(s, 11) }
+
+func (e *env) seen() string {
+	e.t.Helper()
+	list, err := e.Lib.Watched(e.user, "", places.Video{}, 0)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	out := ""
+	for _, v := range list {
+		out += v.ID[:1]
+	}
+	return out
+}
+
+func TestWatched(t *testing.T) {
+	e := newEnv(t)
+	f := &fake{subs: map[string][]string{ch("a"): nil}, seen: map[string]int64{}}
+	for i, s := range strings.Split("abcdefghij", "") { // j is the newest
+		f.seen[vid(s)] = int64(100 + i)
+	}
+	p := e.place("tubeshelf", f)
+	check := func(what, want string) {
+		t.Helper()
+		e.run(p.ID)
+		if got := e.seen(); got != want {
+			t.Errorf("%s: %q, want %q", what, got, want)
+		}
+	}
+	check("off until switched on", "")
+	if err := e.Store.SetWatched(p, true); err != nil {
+		t.Fatal(err)
+	}
+	check("everything comes in, newest first", "jihgfedcba")
+
+	delete(f.seen, vid("c"))
+	f.seen["not a video"] = 500
+	check("one mark taken back there", "jihgfedba")
+
+	v, err := e.Lib.Unwatch(e.user, vid("a"))
+	if err != nil || v == nil || v.Title != "Va" {
+		t.Fatalf("taking one out: %v %v", v, err)
+	}
+	check("taken out here stays out", "jihgfedb")
+	f.seen[vid("a")] = 900
+	check("played again there", "ajihgfedb")
+	f.seen[vid("b")] = time.Now().Unix() + 1e6
+	check("a clock ahead of ours", "bajihgfed")
+	if list, _ := e.Lib.Watched(e.user, "", places.Video{}, 1); list[0].WatchedAt > time.Now().Unix() {
+		t.Error("a video was watched in the future")
+	}
+
+	f.seenErr = errors.New("too old")
+	e.change(Add, ch("b"))
+	q := e.run(p.ID)
+	if q.WatchedError != "too old" || q.LastError != "" || len(f.subs) != 2 {
+		t.Errorf("trouble with watched videos: noted %q, sync says %q, %d channels there", q.WatchedError, q.LastError, len(f.subs))
+	}
+	f.seenErr = nil
+
+	f.seen = map[string]int64{vid("j"): 109}
+	check("history cleared there", "bajihgfed")
+	if q := e.run(p.ID); q.WatchedError != "" {
+		t.Errorf("the old error stays: %q", q.WatchedError)
+	}
+	delete(f.seen, vid("j"))
+	check("the last one taken back", "baihgfed")
+
+	if err := e.Lib.ClearWatched(e.user); err != nil {
+		t.Fatal(err)
+	}
+	f.seen = map[string]int64{vid("x"): 50}
+	f.seenTag = "one"
+	check("after emptying the list", "x")
+	f.seen[vid("y")] = 60
+	check("same fingerprint, nothing read", "x")
+	if err := e.Lib.ClearWatched(e.user); err != nil {
+		t.Fatal(err)
+	}
+	f.seenTag = "two"
+	check("emptied videos do not come back", "y")
+	p, _ = e.Store.Place(e.user, p.ID)
+	if err := errors.Join(e.Store.SetWatched(p, false), e.Store.SetWatched(p, true)); err != nil {
+		t.Fatal(err)
+	}
+	check("off and on again starts over", "yx")
+	if err := e.Store.Delete(e.user, p.ID); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.seen(); got != "yx" {
+		t.Errorf("after disconnecting: %q", got)
 	}
 }

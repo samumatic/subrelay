@@ -19,12 +19,13 @@ type Kind struct {
 	Format  string // the file it imports, for places that take files
 	Exports bool   // it can hand its list back as a file
 	Groups  bool   // it tells us groups
+	Watched bool   // it tells us which videos were watched
 }
 
 // Kinds lists every sort of place in the order the app offers them.
 var Kinds = []Kind{
 	{ID: "youtube", Name: "YouTube", Live: true},
-	{ID: "tubeshelf", Name: "TubeShelf", Live: true, Groups: true},
+	{ID: "tubeshelf", Name: "TubeShelf", Live: true, Groups: true, Watched: true},
 	{ID: "invidious", Name: "Invidious", Live: true},
 	{ID: "newpipe", Name: "NewPipe", Format: "newpipe", Exports: true, Groups: true},
 	{ID: "freetube", Name: "FreeTube", Format: "freetube", Exports: true, Groups: true},
@@ -79,6 +80,23 @@ type Remote interface {
 // channels, before their absence is taken for an unsubscribe.
 type Confirmer interface {
 	Has(ctx context.Context, channelIDs []string) (map[string]bool, error)
+}
+
+// Video is one somebody finished watching.
+type Video struct {
+	ID        string `json:"id"`
+	Title     string `json:"title"`
+	ChannelID string `json:"channelId"`
+	Channel   string `json:"channel"`
+	Seconds   int64  `json:"duration"` // 0 when unknown
+	WatchedAt int64  `json:"watchedAt"`
+}
+
+// Watcher is a Remote that also tells which videos were watched there: always
+// all of them. tag is the one that came with the last answer; the list is nil
+// when nothing changed since then.
+type Watcher interface {
+	Watched(ctx context.Context, tag string) (list []Video, newTag string, err error)
 }
 
 // ErrAuth means the place no longer accepts the key: only a person can fix it.

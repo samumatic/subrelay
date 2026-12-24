@@ -258,6 +258,7 @@ func (s *Syncer) exchange(ctx context.Context, p *Place) error {
 	if err := s.Store.remember(p.ID, held, gone(known, held, list)); err != nil {
 		return err
 	}
+	s.watched(ctx, p, remote)
 	return stop
 }
 

@@ -36,6 +36,7 @@
 <div class="flash{{if .Bad}} err{{end}}" id="flash" role="{{if .Bad}}alert{{else}}status{{end}}">
   <span>{{.Text}}</span>
   {{if .Undo}}<form method="post" action="/activity/{{.Undo}}/undo"><button class="act">Undo</button></form>{{end}}
+  {{if .Video}}<form method="post" action="/watched/restore"><input type="hidden" name="video" value="{{.Video}}"><button class="act">Undo</button></form>{{end}}
   {{if .Go}}<a href="{{.Go}}">{{.Label}}</a>{{end}}
   <button class="iconbtn x" type="button" aria-label="Close">{{icon "x"}}</button>
 </div>
@@ -46,6 +47,7 @@
 
 {{define "tabs"}}
 <a href="/"{{if eq .Page "board" "add" "channel" "review"}} aria-current="page"{{end}}><span class="ti">{{icon "list"}}</span>Channels</a>
+{{if .HasWatched}}<a href="/watched"{{if eq .Page "watched"}} aria-current="page"{{end}}><span class="ti">{{icon "play"}}</span>Watched</a>{{end}}
 <a href="/places"{{if eq .Page "places" "place" "connect" "start" "code"}} aria-current="page"{{end}}><span class="ti">{{icon "places"}}</span>Places</a>
 <a href="/activity"{{if eq .Page "activity"}} aria-current="page"{{end}}><span class="ti">{{icon "clock"}}</span>Activity</a>
 {{end}}
@@ -65,6 +67,8 @@
   <label><input type="radio" name="direction" value="out"{{if eq .Direction "out"}} checked{{end}}><span><b>Only send to {{.Name}}</b><small>Your list goes there. Changes made there are ignored.</small></span>{{icon "right"}}</label>
 </div>
 {{end}}
+
+{{define "watchedtick"}}<label class="tick"><input type="checkbox" name="watched" value="1"{{if .On}} checked{{end}}><span><b>Bring in watched videos</b><small>SubRelay keeps a copy of what you finished in {{.Name}}, on its own page. It changes nothing in the history there.</small></span></label>{{end}}
 
 {{define "events"}}
 {{range .}}

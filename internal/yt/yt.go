@@ -77,6 +77,9 @@ var (
 // IsChannelID reports whether s looks like a channel id.
 func IsChannelID(s string) bool { return reChannelID.MatchString(s) }
 
+// IsVideoID reports whether s looks like a video id.
+func IsVideoID(s string) bool { return reVideoID.MatchString(s) }
+
 var reVanity = regexp.MustCompile(`^[A-Za-z0-9_.-]{3,100}$`)
 
 // youtubePages are top-level paths that are not channels.

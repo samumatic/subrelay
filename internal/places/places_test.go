@@ -222,3 +222,41 @@ func TestYouTube(t *testing.T) {
 		t.Errorf("revoked: %v", err)
 	}
 }
+
+func TestTubeShelfWatched(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch key := r.Header.Get("Authorization"); {
+		case r.URL.Path != "/api/watched" || key == "Bearer old":
+			http.NotFound(w, r)
+		case key == "Bearer page":
+			fmt.Fprint(w, "<html>")
+		case key == "Bearer none":
+			w.Header().Set("ETag", `"0"`)
+			fmt.Fprint(w, "[]")
+		case r.Header.Get("If-None-Match") == `W/"1"`:
+			w.WriteHeader(http.StatusNotModified)
+		default:
+			w.Header().Set("ETag", `W/"1"`)
+			fmt.Fprint(w, `[{"id":"aaaaaaaaaaa","title":"A","channelId":"UC","channel":"C","duration":61,"watchedAt":100}]`)
+		}
+	}))
+	defer srv.Close()
+	ask := func(key, tag string) ([]Video, string, error) {
+		return open(t, "tubeshelf", &Config{URL: srv.URL, Key: key}).(Watcher).Watched(bg, tag)
+	}
+	list, tag, err := ask("good", "")
+	if err != nil || tag != `W/"1"` || len(list) != 1 || list[0] != (Video{"aaaaaaaaaaa", "A", "UC", "C", 61, 100}) {
+		t.Errorf("first answer: %+v %q %v", list, tag, err)
+	}
+	if list, again, err := ask("good", tag); list != nil || again != tag || err != nil {
+		t.Errorf("unchanged: %+v %q %v", list, again, err)
+	}
+	if list, _, err := ask("none", ""); list == nil || len(list) != 0 || err != nil {
+		t.Errorf("nothing watched must differ from nothing changed: %#v %v", list, err)
+	}
+	for key, want := range map[string]string{"old": "too old", "page": "could not be read"} {
+		if list, _, err := ask(key, ""); list != nil || err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v %v", key, list, err)
+		}
+	}
+}

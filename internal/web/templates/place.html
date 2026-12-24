@@ -7,6 +7,7 @@
 <form method="post" action="/places/{{.P.ID}}/pause"><button class="btn{{if .P.Paused}} main{{end}}">{{if .P.Paused}}{{icon "play"}}Resume{{else}}{{icon "pause"}}Pause{{end}}</button></form></div>{{end}}{{end}}</div>
 
 {{if .P.Kind.Live}}{{if and .P.LastAt (not .P.Paused)}}<p class="mut">Last synced {{ago .P.LastAt}}, next {{.P.Next}}. Changes you make here go out after a few seconds; {{.P.Name}} is asked for its own {{.Every}}.</p>{{end}}
+{{if .P.Watched}}{{if .P.WatchedError}}<p class="note"><b>Watched videos:</b> {{sentence .P.WatchedError}} The channels keep syncing.</p>{{else if .P.WatchedTag}}<p class="mut">Watched videos come in too. <a href="/watched">See them</a></p>{{end}}{{end}}
 {{else if eq .P.Kind.ID "reader"}}
 <section class="sect"><h2>The link</h2><p>Give this address to your feed reader. In FreshRSS: Subscription management, Add a category, Dynamic OPML. {{if .P.LastAt}}Last read {{ago .P.LastAt}}.{{else}}Nothing has read it yet.{{end}}</p>
 <div class="linkbox"><input type="text" id="link" value="{{.Link}}" readonly aria-label="Link"><button class="btn main" type="button" data-copy="link">{{icon "copy"}}Copy</button></div>
@@ -37,6 +38,7 @@
 <label class="field"><span>Name</span><input type="text" name="name" value="{{.P.Name}}" maxlength="60" required></label>
 {{if .P.Kind.Live}}{{template "ways" .P}}{{end}}
 {{if ne .P.Kind.ID "reader"}}<label class="tick"><input type="checkbox" name="removals" value="1"{{if .P.Removals}} checked{{end}}><span><b>Unfollowing counts too</b><small>Off: channels only ever get added, on both sides. When a place suddenly misses many channels, SubRelay always asks first.</small></span></label>{{end}}
+{{if .P.Kind.Watched}}{{template "watchedtick" dict "On" .P.Watched "Name" .P.Name}}{{end}}
 <div><button class="btn main">Save</button></div></form></section>
 {{if .P.Kind.Live}}<section id="connection"><div><h2>Connection</h2><p>Stored encrypted, and never shown again.</p></div>
 <form class="form" method="post" action="/places/{{.P.ID}}/connection">

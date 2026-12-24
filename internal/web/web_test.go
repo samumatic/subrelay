@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"mime/multipart"
 	"net/http"
@@ -226,7 +227,7 @@ func TestEveryPageRenders(t *testing.T) {
 	a.post("/connect/newpipe", nil)
 	a.post("/connect/takeout", nil)
 	a.post("/connect/reader", nil)
-	pages := []string{"/", "/?q=chan", "/?show=behind", "/?show=none", "/channels/" + id("a"), "/places", "/activity", "/settings", "/settings/keys",
+	pages := []string{"/", "/watched", "/?q=chan", "/?show=behind", "/?show=none", "/channels/" + id("a"), "/places", "/activity", "/settings", "/settings/keys",
 		"/settings/people", "/settings/instance", "/connect/youtube", "/connect/tubeshelf", "/connect/invidious", "/connect/freetube", "/connect/libretube"}
 	ps, err := e.s.Store.Places(a.id)
 	if err != nil || len(ps) != 3 {
@@ -477,6 +478,97 @@ func TestConnectTubeShelf(t *testing.T) {
 	// A stored key never goes to a new address.
 	_, body = a.post("/places/"+ps[0].ID+"/connection", url.Values{"url": {"http://127.0.0.1:1"}, "key": {""}})
 	has(t, "new address, no key", body, "Paste the API key again")
+}
+
+func TestWatchedPage(t *testing.T) {
+	e := newEnv(t)
+	a, b := e.person("a@x.org", true), e.person("b@x.org", false)
+	if _, _, body := a.get("/"); strings.Contains(body, `href="/watched"`) {
+		t.Error("the Watched tab shows although no place sends videos")
+	}
+	kind, _ := places.KindOf("tubeshelf")
+	p := &relay.Place{UserID: a.id, Kind: kind, Name: "Shelf", Removals: true}
+	if err := e.s.Store.Add(p); err != nil {
+		t.Fatal(err)
+	}
+	_, _, body := a.get("/watched")
+	has(t, "nothing switched on", body, "Bring in watched videos", "/places/"+p.ID)
+	form := url.Values{"name": {"Shelf"}, "direction": {"both"}, "removals": {"1"}, "watched": {"1"}}
+	a.post("/places/"+p.ID, form)
+	if p, _ = e.s.Store.Place(a.id, p.ID); !p.Watched {
+		t.Fatal("the tick was not saved")
+	}
+	_, _, body = a.get("/")
+	has(t, "tab", body, `href="/watched"`)
+
+	for i := range 150 {
+		v := places.Video{ID: fmt.Sprintf("video%06d", i), Title: fmt.Sprintf("Film <%d>", i), Channel: "100% Wool", Seconds: 3723, WatchedAt: int64(1e9 + i/2)}
+		if err := e.s.Lib.Rewatch(a.id, v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	_, _, body = a.get("/watched")
+	has(t, "first page", body, "150 videos watched", "Film &lt;149&gt;", "1:02:03", "watch?v=video000149", "Older")
+	n := strings.Count(body, "watch?v=")
+	next := regexp.MustCompile(`href="(/watched\?after=[^"]+)"`).FindStringSubmatch(body)
+	if next == nil {
+		t.Fatal("no link to older videos")
+	}
+	_, _, body = a.get(next[1])
+	if n += strings.Count(body, "watch?v="); n != 150 {
+		t.Errorf("two pages show %d videos, want all 150 once", n)
+	}
+	if _, _, body = a.get("/watched?find=" + url.QueryEscape("0% w")); strings.Count(body, "watch?v=") != 100 {
+		t.Error("a search with a percent sign finds the wrong videos")
+	}
+	_, _, body = a.get("/watched?find=nope")
+	has(t, "no match", body, "No watched video matches")
+
+	_, body = b.post("/watched/video000149/remove", nil)
+	if strings.Contains(body, "Taken out") {
+		t.Error("somebody else took a video out")
+	}
+	_, body = a.post("/watched/video000149/remove", nil)
+	has(t, "taken out", body, "149 videos watched", "Taken out", `action="/watched/restore"`)
+	back := regexp.MustCompile(`name="video" value="([^"]+)"`).FindStringSubmatch(body)
+	_, body = a.post("/watched/restore", url.Values{"video": {html.UnescapeString(back[1])}})
+	has(t, "put back", body, "150 videos watched", "Film &lt;149&gt;")
+	_, body = a.post("/watched/restore", url.Values{"video": {`{"id":"x"}`}})
+	has(t, "nonsense put back", body, "not a video")
+
+	key, err := auth.NewAPIKey(e.s.DB, a.id, "k")
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(tag string) *http.Response {
+		req, _ := http.NewRequest("GET", e.url+"/api/watched", nil)
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("If-None-Match", tag)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	res := call("")
+	var list []places.Video
+	err = json.NewDecoder(res.Body).Decode(&list)
+	res.Body.Close()
+	if err != nil || len(list) != 150 || list[0].WatchedAt < list[149].WatchedAt {
+		t.Errorf("API: %d videos, %v", len(list), err)
+	}
+	res = call(res.Header.Get("ETag"))
+	res.Body.Close()
+	if res.StatusCode != http.StatusNotModified {
+		t.Errorf("API, unchanged: status %d", res.StatusCode)
+	}
+
+	form.Del("watched")
+	a.post("/places/"+p.ID, form)
+	_, _, body = a.get("/watched")
+	has(t, "switched off", body, "150 videos watched", "No place sends")
+	_, body = a.post("/watched/clear", nil)
+	has(t, "emptied", body, "is empty now")
 }
 
 func TestPasswordChangeEndsOtherSessions(t *testing.T) {

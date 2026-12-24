@@ -29,6 +29,10 @@ type Place struct {
 	NeedsAuth bool
 	Batch     int64
 	CreatedAt int64
+
+	Watched      bool   // bring in the videos watched there
+	WatchedTag   string // fingerprint of its last answer
+	WatchedError string
 }
 
 // Pulls and Pushes say which way changes travel.
@@ -47,13 +51,13 @@ type Store struct {
 	Secret auth.Secret
 }
 
-const placeCols = `id, user_id, kind, name, config, direction, removals, paused, next_at, last_at, last_error, fails, needs_auth, batch, created_at`
+const placeCols = `id, user_id, kind, name, config, direction, removals, paused, next_at, last_at, last_error, fails, needs_auth, batch, created_at, watched, watched_tag, watched_error`
 
 func (s *Store) scan(row interface{ Scan(...any) error }) (*Place, error) {
 	p := &Place{}
 	var kind, sealed string
 	if err := row.Scan(&p.ID, &p.UserID, &kind, &p.Name, &sealed, &p.Direction, &p.Removals, &p.Paused, &p.NextAt,
-		&p.LastAt, &p.LastError, &p.Fails, &p.NeedsAuth, &p.Batch, &p.CreatedAt); err != nil {
+		&p.LastAt, &p.LastError, &p.Fails, &p.NeedsAuth, &p.Batch, &p.CreatedAt, &p.Watched, &p.WatchedTag, &p.WatchedError); err != nil {
 		return nil, err
 	}
 	p.Kind, _ = places.KindOf(kind)

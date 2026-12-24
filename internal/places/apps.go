@@ -54,6 +54,25 @@ func (t *tubeShelf) Remove(ctx context.Context, id string) error {
 	return err
 }
 
+// Watched reads the videos marked as watched, which TubeShelf hands out since
+// the version after 2.1.
+func (t *tubeShelf) Watched(ctx context.Context, tag string) ([]Video, string, error) {
+	status, head, body, err := t.request(ctx, http.MethodGet, "/api/watched", nil, tag)
+	switch {
+	case err != nil:
+		return nil, "", err
+	case status == http.StatusNotModified:
+		return nil, tag, nil
+	case status == http.StatusNotFound:
+		return nil, "", errors.New("this TubeShelf is too old to hand out watched videos; update it")
+	}
+	list := []Video{}
+	if status != http.StatusOK || json.Unmarshal(body, &list) != nil || list == nil {
+		return nil, "", errors.New("TubeShelf's list of watched videos could not be read")
+	}
+	return list, head.Get("ETag"), nil
+}
+
 type invidious struct{ api }
 
 // InvidiousAuthorize is the page where a user lets SubRelay manage their

@@ -510,6 +510,10 @@ func (s *Server) start(w http.ResponseWriter, r *http.Request) {
 	if p == nil {
 		return
 	}
+	if err := s.Store.SetWatched(p, r.FormValue("watched") == "1"); err != nil {
+		s.broken(w, r, err)
+		return
+	}
 	p.Direction, p.Paused = direction(r.FormValue("direction")), false
 	if err := s.Store.Save(p); err != nil {
 		s.broken(w, r, err)
@@ -532,6 +536,10 @@ func (s *Server) savePlace(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.Kind.ID != "reader" {
 		p.Removals = r.FormValue("removals") == "1"
+	}
+	if err := s.Store.SetWatched(p, r.FormValue("watched") == "1"); err != nil {
+		s.broken(w, r, err)
+		return
 	}
 	next := p.NextAt
 	if err := s.Store.Save(p); err != nil {

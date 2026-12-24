@@ -108,6 +108,11 @@ func (s *Server) Handler() (http.Handler, error) {
 	page("POST /channels/{id}/done/{place}", s.doneByHand)
 	page("POST /groups", s.editGroup)
 
+	page("GET /watched", s.watchedPage)
+	page("POST /watched/{id}/remove", s.unwatch)
+	page("POST /watched/restore", s.rewatch)
+	page("POST /watched/clear", s.clearWatched)
+
 	page("GET /places", s.placesPage)
 	page("GET /connect/{kind}", s.newPlacePage)
 	page("POST /connect/{kind}", s.newPlace)
@@ -157,6 +162,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	api("GET /api/subscriptions", s.apiList)
 	api("POST /api/subscriptions", s.apiAdd)
 	api("DELETE /api/subscriptions/{id}", s.apiRemove)
+	api("GET /api/watched", s.apiWatched)
 	api("GET /api/sync/capabilities", s.apiCapabilities)
 	api("GET /api/sync/subscriptions", s.apiExport)
 	api("POST /api/sync/subscriptions", s.apiImport)
@@ -215,6 +221,7 @@ type Flash struct {
 	Text  string `json:"t"`
 	Bad   bool   `json:"b,omitempty"`
 	Undo  int64  `json:"u,omitempty"` // history entry the message offers to take back
+	Video string `json:"v,omitempty"` // watched video the message offers to put back
 	Go    string `json:"g,omitempty"`
 	Label string `json:"l,omitempty"`
 }
@@ -282,8 +289,11 @@ func (s *Server) renderStatus(w http.ResponseWriter, r *http.Request, status int
 	}
 	if u != nil {
 		data["Theme"] = u.Theme
-		if block == "layout" && (page == "board" || page == "places" || page == "place") {
-			data["Beat"], _ = s.beat(u.ID)
+		if block == "layout" {
+			data["HasWatched"] = page == "watched" || s.Lib.HasWatched(u.ID)
+			if page == "board" || page == "places" || page == "place" || page == "watched" {
+				data["Beat"], _ = s.beat(u.ID)
+			}
 		}
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
