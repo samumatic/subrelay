@@ -1,0 +1,23 @@
+{{define "title"}}{{if eq .R.Kind "hold"}}{{.Name}} needs you{{else}}Look at the file{{end}} · SubRelay{{end}}
+{{define "main"}}
+{{if eq .R.Kind "hold"}}{{$n := len .R.Items}}
+<h1>{{.Name}} suddenly misses {{n $n "channel"}}</h1>
+<p class="mut">That is a lot at once. Maybe you cleaned up there, or maybe {{.Name}} lost its data. Nothing has been removed from your list, and syncing with {{.Name}} waits for you.</p>
+<form class="ways sect" method="post">
+<div class="row"><button class="btn main" name="do" value="keep">Keep them and send them back</button><button class="btn danger" name="do" value="follow">I removed them on purpose</button></div></form>
+<ul class="mini sect">{{range .R.Items}}<li><span class="pic h{{hue .ID}}">{{mono .Title}}</span><span class="nm">{{.Title}}</span></li>{{end}}</ul>
+{{else}}
+<h1>{{if not .R.Items}}{{if .Name}}{{.Name}} and your list are the same{{else}}Nothing new in that file{{end}}{{else if and .Adds (not .Removes) (not .Groups)}}{{n (len .Adds) "new channel"}}{{with .Name}} from {{.}}{{end}}{{else}}Your {{if .Name}}{{.Name}} {{end}}file changes {{n (len .R.Items) "thing"}}{{end}}</h1>
+<p class="mut">{{.R.FileName}}, {{n .Held "channel"}}. {{if .R.Items}}Untick what you do not want.{{else}}All of them are on your list already.{{end}}</p>
+<form id="review" method="post"{{if and .Adds (not .Removes) (not .Groups)}} data-adds="1"{{end}}>
+{{if .Adds}}<div class="phead"><h2>Follow {{n (len .Adds) "channel"}}</h2><label class="row small"><input type="checkbox" checked data-all="adds">All</label></div>
+<div class="props" id="adds">{{range .Adds}}<label><input type="checkbox" name="on" value="{{.N}}"{{if .On}} checked{{end}}><span class="pic h{{hue .ID}}">{{mono .Title}}</span><span class="nm">{{.Title}}</span><span class="mut small">{{join .Change.Groups ", "}}</span></label>{{end}}</div>{{end}}
+{{if .Removes}}<div class="phead"><h2>Unfollow {{n (len .Removes) "channel"}}</h2><label class="row small"><input type="checkbox"{{if not .R.Doubtful}} checked{{end}} data-all="removes">All</label></div>
+<p class="{{if .R.Doubtful}}note{{else}}mut small{{end}}">{{if .R.Doubtful}}{{.Name}} had these last time, and now they are missing. That is so many that the file may be older than your last import, so none is ticked.{{else}}{{.Name}} had these last time. Now they are gone there.{{end}}</p>
+<div class="props" id="removes">{{range .Removes}}<label><input type="checkbox" name="on" value="{{.N}}"{{if .On}} checked{{end}}><span class="pic h{{hue .ID}}">{{mono .Title}}</span><span class="nm">{{.Title}}</span></label>{{end}}</div>{{end}}
+{{if .Groups}}<div class="phead"><h2>{{n (len .Groups) "group change"}}</h2><label class="row small"><input type="checkbox" checked data-all="groups">All</label></div>
+<div class="props" id="groups">{{range .Groups}}<label><input type="checkbox" name="on" value="{{.N}}"{{if .On}} checked{{end}}><span class="pic h{{hue .ID}}">{{mono .Title}}</span><span class="nm">{{.Title}}</span><span class="mut small">{{if eq .Op "group"}}into{{else}}out of{{end}} {{.Group}}</span></label>{{end}}</div>{{end}}
+{{if .R.Missed}}<details class="more sect"><summary>{{n (len .R.Missed) "entry"}} SubRelay could not use</summary><p class="mut small">They are not YouTube channels, or YouTube does not know them.</p><ul>{{range .R.Missed}}<li class="mut small">{{.}}</li>{{end}}</ul></details>{{end}}
+{{with .Offer}}<label class="tick sect"><input type="checkbox" name="remember" value="1" checked><span><b>Keep {{.Name}} in step from now on</b><small>Adds {{.Name}} to your places. The next file from it then also shows what you unfollowed there.</small></span></label>{{end}}
+<div class="stick">{{if .R.Items}}<button class="btn main" id="apply" name="do" value="apply">{{if and .Adds (not .Removes) (not .Groups)}}Follow these{{else}}Make these changes{{end}}</button><button class="btn" name="do" value="discard">Discard the file</button>{{else}}<button class="btn main" name="do" value="apply">Good</button>{{end}}</div>
+</form>{{end}}{{end}}

@@ -1,0 +1,13 @@
+{{define "title"}}API keys · SubRelay{{end}}
+{{define "main"}}{{template "setnav" .}}<div class="stack">
+{{if .Fresh}}<section><div><h2>Your new key</h2><p>Copy it now. It is not shown again.</p></div><div class="linkbox"><input type="text" id="fresh" value="{{.Fresh}}" readonly aria-label="Key"><button class="btn main" type="button" data-copy="fresh">{{icon "copy"}}Copy</button></div></section>{{end}}
+<section><div><h2>API keys</h2><p>For scripts and other apps. A key can read and change your list, and nothing else.</p></div><div>
+{{if .Keys}}<ul class="list">{{range .Keys}}<li>{{icon "key" "mut"}}<div class="grow"><b>{{.Name}}</b><div class="mut small">{{if .Used}}Used {{ago .Used}}{{else}}Never used{{end}}</div></div><form method="post" action="/settings/keys/{{.ID}}/delete" data-ask="Delete the key {{.Name}}?|Whatever uses it stops working at once."><button class="btn sm danger">Delete</button></form></li>{{end}}</ul><br>{{end}}
+<form class="row" method="post" action="/settings/keys"><input type="text" name="name" placeholder="What is it for?" aria-label="Name" maxlength="80" required><button class="btn">{{icon "plus"}}Make a key</button></form></div></section>
+<section><div><h2>For example</h2><p>All of it is in <a href="https://github.com/samumatic/subrelay/blob/main/docs/api.md" target="_blank" rel="noopener noreferrer">docs/api.md</a>.</p></div>
+<pre><code>curl {{.Base}}/api/subscriptions \
+  -H "Authorization: Bearer $KEY"
+
+curl {{.Base}}/api/subscriptions \
+  -H "Authorization: Bearer $KEY" \
+  -d '{"channel": "@handle", "groups": ["Music"]}'</code></pre></section></div>{{end}}

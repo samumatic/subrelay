@@ -1,0 +1,9 @@
+{{define "title"}}Start with {{.P.Name}} · SubRelay{{end}}
+{{define "main"}}<a class="crumb" href="/places">{{icon "left"}}Places</a>
+<div class="who"><span class="tile">{{icon .Glyph}}</span><div><h1>{{.P.Name}} is connected</h1><p class="mut">Nothing has been changed yet. This is how the two compare.</p></div></div>
+<div class="meet"><div><b>{{.Here}}</b><span>only on your list</span></div><div class="mid"><b>{{.Both}}</b><span>in both</span></div><div><b>{{.NThere}}</b><span>only at {{.P.Name}}</span></div></div>
+<form method="post" action="/places/{{.P.ID}}/start"><h2>Which way should changes go?</h2><p class="mut small">The first sync only adds. It never removes a channel on either side.</p><br>
+{{template "ways" .P}}
+{{if .Quota}}<p class="note sect">YouTube takes about 180 changes a day, so sending {{.Here}} channels takes a few days. SubRelay goes on by itself.</p>{{end}}
+<div class="row sect"><button class="btn main">Start syncing</button><a class="btn" href="/places">Later</a></div></form>
+{{if .There}}<details class="more sect"><summary>See the {{n .NThere "channel"}} only at {{.P.Name}}</summary><ul class="mini">{{range .There}}<li><span class="nm">{{or .Title .ID}}</span></li>{{end}}</ul></details>{{end}}{{end}}

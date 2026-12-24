@@ -1,46 +1,8 @@
-# JavaScript / Svelte
-**/node_modules/
-**/.svelte-kit/
-**/build/
-**/dist/
-**/.cache/
-*.log
-
-# Go
-bin/
-*.exe
-*.dll
-*.so
-*.dylib
+/subrelay
+/data/
 *.test
 *.out
-.gocache/
-.gomodcache/
-
-# Environment files (keep examples)
 .env
-.env.*
-!.env.example
-
-# SQLite / local DB artifacts
-*.db
-*.db-journal
-*.sqlite
-*.sqlite3
-*.sqlite-wal
-*.sqlite-shm
-backend/backend/
-
-# Local app data and samples
-sample/
-backend/data/
-frontend/data/
-backend-data/
-frontend-data/
-subrelay/data/
-
-# Editor / OS
 .DS_Store
 .idea/
 .vscode/
-.git.corrupt-*/

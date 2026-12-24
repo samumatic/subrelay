@@ -1,0 +1,15 @@
+{{define "title"}}{{.C.Title}} · SubRelay{{end}}
+{{define "main"}}{{$c := .C}}<div class="sheet">
+<a class="crumb" href="/">{{icon "left"}}Channels</a><button class="iconbtn close" type="button" aria-label="Close">{{icon "x"}}</button>
+<div class="who"><span class="pic big h{{hue .C.ID}}" aria-hidden="true">{{mono .C.Title}}{{if .C.Avatar}}<img src="/avatar/{{.C.ID}}" alt="">{{end}}</span>
+<div class="grow"><h1>{{.C.Title}}</h1><p class="mut small">On your list since {{.Added}}{{with .C.AddedBy}}, from {{.}}{{end}}</p>
+<p class="small"><a href="https://www.youtube.com/channel/{{.C.ID}}" target="_blank" rel="noopener noreferrer">Open on YouTube</a></p></div></div>
+{{if .C.Gone}}<p class="note red">YouTube says this channel no longer exists.</p>{{end}}
+<form class="sect" method="post" action="/channels/{{.C.ID}}/groups"><h2>Groups</h2><p class="small">Pick any, or type a new one.</p>
+<div class="chips">{{range .Choices}}<label><input type="checkbox" name="group" value="{{.Name}}"{{if .On}} checked{{end}}>{{.Name}}</label>{{end}}<input type="text" name="new" placeholder="New group" aria-label="New group" maxlength="60" autocomplete="off"><button class="btn sm">Save</button></div></form>
+{{if .Views}}<div class="sect"><h2>Where it is</h2><ul class="where">{{range .Views}}{{$s := index .Cells $c.ID}}
+<li><span class="lampbox"><span class="lamp {{$s}}"></span></span><div class="grow"><a href="/places/{{.ID}}">{{.Name}}</a>
+<div class="mut small">{{if eq $s "in"}}{{if eq .Kind.ID "reader"}}Reads the live link{{else}}It is there{{end}}{{else if eq $s "go"}}On its way{{else if eq $s "idle"}}Waits until {{.Name}} syncs again{{else if eq $s "no"}}{{index .Reasons $c.ID}}{{else if eq $s "gone"}}Gone there. Syncing waits until you decide{{else if eq $s "off"}}SubRelay only reads this place{{else}}Missing. It is in the next file{{end}}</div></div>
+{{if and (eq $s "miss") (eq .Kind.ID "takeout")}}{{template "byhand" dict "C" $c "P" .ID}}{{end}}</li>{{end}}</ul></div>{{end}}
+<form class="sect" method="post" action="/channels/{{.C.ID}}/remove"><button class="btn danger">{{icon "trash"}}Unfollow</button></form>
+</div>{{end}}

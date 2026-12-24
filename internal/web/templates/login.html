@@ -1,0 +1,9 @@
+{{define "title"}}Sign in · SubRelay{{end}}
+{{define "main"}}{{template "way"}}<h1>SubRelay</h1><p class="mut">The channels you follow, the same everywhere.</p>
+<div class="form">{{range .Providers}}<a class="btn{{if $.NoPassword}} main{{end}}" href="/login/{{.ID}}">Sign in with {{.Name}}</a>{{end}}
+{{if not .NoPassword}}{{if .Providers}}<div class="or">or</div>{{end}}
+<form class="form" method="post" action="/login"><input type="hidden" name="next" value="{{.Next}}">
+<label class="field"><span>Email</span><input type="email" name="email" value="{{.Email}}" autocomplete="username" required{{if not .Email}} autofocus{{end}}></label>
+<label class="field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required{{if .Email}} autofocus{{end}}></label>
+<button class="btn main">Sign in</button></form>{{end}}
+{{if .Register}}<p class="mut">New here? <a href="/register">Make an account</a></p>{{end}}</div>{{end}}

@@ -1,67 +1,50 @@
-# SubRelay
+<div align="center">
+  <img alt="" src="docs/icon.svg" width="96" height="96">
+  <h1>SubRelay</h1>
+  <h3>One list of the YouTube channels you follow,<br>the same in every app and account.</h3>
+</div>
 
-SubRelay is a sync platform for FreeTube, NewPipe, Invidious, TubeShelf, and YouTube imports.
+<img src="docs/board.png" alt="A list of channels with one column per place, and a light for each channel that is there" width="100%">
 
-## API integration
+SubRelay holds your list, independent of any platform. Connect the places you watch in. Follow or unfollow in one of them, and the others follow.
 
-SubRelay exposes a JSON sync API for external projects and a file-import API for app export files.
+| Place | How it stays the same |
+|---|---|
+| YouTube account | by itself, both ways, through Google's official API |
+| [TubeShelf](https://github.com/samumatic/tubeshelf), Invidious | by itself, both ways |
+| NewPipe, FreeTube, LibreTube | their export file in, a file back. On a phone, share the file straight to SubRelay |
+| YouTube without the API | a Google Takeout file in, one tap per channel out |
+| FreshRSS, Miniflux and other readers | a private live link (OPML) |
+| Your scripts | [a small API](docs/api.md) |
 
-API access is authenticated by default using user API keys generated in `Settings -> Account -> API keys`.
+It never removes many channels without asking, and everything in the history can be undone.
 
-- Integration guide: [`docs/API_SYNC.md`](docs/API_SYNC.md)
-- Capability discovery endpoint: `GET /api/sync/capabilities`
-
-## Quickstart
-1. Create a `compose.yml`:
+## Start
 
 ```yaml
 services:
   subrelay:
-    image: ghcr.io/samumatic/subrelay:latest
+    image: ghcr.io/samumatic/subrelay:dev
     container_name: subrelay
-    init: true
     restart: unless-stopped
-    env_file: .env
     ports:
       - "5173:5173"
     volumes:
-      - ./subrelay/data:/app/data
+      - ./data:/app/data
 ```
-
-2. Create `.env`:
-
-```env
-AUTH_SECRET=replace-with-a-secure-secret
-APP_URL=http://localhost:5173
-```
-
-3. Start:
 
 ```bash
-# Create data directory with correct permissions
-mkdir -p subrelay/data
-chown 1000:1000 subrelay/data
-
-docker compose up -d
-```
-Tip: generate `AUTH_SECRET` with:
-
-```bash
-openssl rand -base64 32
+mkdir -p data && sudo chown 1000:1000 data && docker compose up -d
 ```
 
-4. Open:
-- App: `http://localhost:5173`
+Open **http://localhost:5173** and make the first account. Everything else is set in the app.
 
-## Connecting to apps on your network
+Behind a reverse proxy, set `SUBRELAY_URL` to the public address, like `https://subs.example.com`. `docker exec subrelay /subrelay help` lists the other variables and the commands for backups and lost passwords.
 
-SubRelay is built for homelabs, so connectors (TubeShelf, Invidious) can reach services on your local network out of the box: LAN addresses (`192.168.x.x`, `10.x.x.x`, `172.16-31.x.x`), Docker Compose service names (e.g. `http://tubeshelf:3000`), Tailscale/CGNAT addresses (`100.64.0.0/10`), IPv6 unique-local addresses, and `localhost`.
+## Coming from SubRelay 1
 
-Link-local addresses (including the `169.254.169.254` cloud metadata endpoint), multicast, and unspecified addresses are always blocked.
+Keep the same volume. The first start takes over accounts, channels, groups, API keys, sign-in providers and the TubeShelf connection, which stays paused until you start it. The old database is not changed. `AUTH_SECRET` is no longer needed.
 
-**Security trade-off:** any signed-in user can point a connector at a URL, which makes SubRelay send requests to it and show part of the response in error messages. On a trusted homelab that's fine. If you expose SubRelay to people you don't fully trust, turn on strict mode so connectors can only reach public internet addresses:
+## License
 
-```env
-SUBRELAY_OUTBOUND_STRICT=true
-```
-
+[AGPL-3.0](LICENSE). Fonts, icons and libraries: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

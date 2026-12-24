@@ -1,0 +1,15 @@
+{{define "title"}}Places · SubRelay{{end}}
+{{define "main"}}
+<div class="head"><div><h1>Places</h1><p>{{if .Views}}The apps and accounts that hold a copy of your list.{{else}}A place is an app or account that holds a copy of your list. Connect one, and it stays the same as the list from then on.{{end}}</p></div></div>
+{{if .Views}}<ul class="places">{{range .Views}}<li><span class="tile">{{icon .Glyph}}</span>
+<div class="grow"><a href="/places/{{.ID}}">{{.Name}}</a><p class="{{.State}}"><span class="lamp {{.State}}"></span><span>{{sentence .Long}}{{if and .Kind.Live (eq .State "ok") .LastAt}} Checked {{ago .LastAt}}.{{end}}</span></p></div>
+{{if .Kind.Live}}<span class="dir">{{if eq .Direction "both"}}{{icon "both"}}both ways{{else if eq .Direction "in"}}{{icon "left"}}only read{{else}}{{icon "right"}}only send{{end}}</span>{{end}}
+{{if .Action}}{{if .Post}}<form method="post" action="{{.To}}"><button class="btn">{{.Action}}</button></form>{{else}}<a class="btn" href="{{.To}}">{{.Action}}</a>{{end}}{{end}}</li>{{end}}</ul>{{end}}
+<section class="sect"><h2>{{if .Views}}Add another place{{else}}By themselves{{end}}</h2><p>{{if .Views}}You can have the same kind twice, for a second phone or account.{{else}}SubRelay talks to these over the network, so there is nothing to carry around.{{end}}</p>
+<div class="kinds">{{range .Kinds}}{{if or $.Views .Live (eq .ID "reader")}}<a href="/connect/{{.ID}}"><span class="tile">{{icon .Glyph}}</span><span><b>{{.Name}}</b><span>{{.Blurb}}</span></span></a>{{end}}{{end}}</div></section>
+{{if not .Views}}<section class="sect"><h2>By file</h2><p>These apps keep their list on the device. SubRelay reads their export and gives you a file back.</p>
+<div class="kinds">{{range .Kinds}}{{if and (not .Live) (ne .ID "reader")}}<a href="/connect/{{.ID}}"><span class="tile">{{icon .Glyph}}</span><span><b>{{.Name}}</b><span>{{.Blurb}}</span></span></a>{{end}}{{end}}</div></section>{{end}}
+<section class="sect"><h2>Any file</h2><p>Drop the export of any app, an OPML or CSV file, or a list of links anywhere on this page. Or take the whole list with you{{if not .Total}} once it has channels{{end}}.</p>
+<div class="two"><form action="/files" method="post" enctype="multipart/form-data">{{template "drop" dict "Title" "Drop a file, or choose one" "Text" "You see what it would change first."}}</form>
+<div class="row">{{range arr "opml" "csv" "json" "newpipe" "freetube"}}<a class="btn" href="/files/{{.}}" download>{{icon "down"}}{{if eq . "opml"}}OPML{{else if eq . "csv"}}CSV{{else if eq . "json"}}JSON{{else if eq . "newpipe"}}NewPipe{{else}}FreeTube{{end}}</a>{{end}}</div></div></section>
+{{end}}

@@ -1,0 +1,5 @@
+{{define "title"}}Activity · SubRelay{{end}}
+{{define "main"}}<div class="head"><div><h1>Activity</h1><p>Every change to your list, and what went out to your places. Undoing something travels to all of them.</p></div></div>
+{{if .Places}}<div class="tabs"><nav aria-label="Places"><a href="/activity"{{if not .Place}} aria-current="page"{{end}}>All</a>{{range .Places}}<a href="/activity?place={{.ID}}"{{if eq .ID $.Place}} aria-current="page"{{end}}>{{.Name}}</a>{{end}}</nav></div>{{end}}
+{{if .Days}}{{template "events" .Days}}{{else}}<p class="none">Nothing has happened yet.</p>{{end}}
+{{if .More}}<p class="sect"><a class="btn" href="/activity?before={{.More}}{{with .Place}}&amp;place={{.}}{{end}}">Older</a></p>{{end}}{{end}}

@@ -1,0 +1,30 @@
+{{define "title"}}Connect {{.G.Name}} · SubRelay{{end}}
+{{define "main"}}<a class="crumb" href="/places">{{icon "left"}}Places</a>
+<div class="who"><span class="tile">{{icon .G.Glyph}}</span><div><h1>Connect {{.G.Name}}</h1><p class="mut">{{.G.Blurb}}</p></div></div>
+{{with .Err}}<p class="note red sect" role="alert">{{.}}</p>{{end}}
+{{$id := .G.ID}}<form class="form sect" method="post" action="/connect/{{$id}}">
+{{if eq $id "tubeshelf"}}
+<label class="field"><span>Address</span><input type="text" inputmode="url" name="url" value="{{.URL}}" placeholder="https://tube.example.com" required autocapitalize="off" spellcheck="false" autofocus><small>The one you open TubeShelf with. An address inside your network works too.</small></label>
+<label class="field"><span>API key</span><input type="password" name="key" required autocomplete="off"><small>In TubeShelf: Settings, API keys, Create key.</small></label>
+<div><button class="btn main">Connect</button></div>
+{{else if eq $id "invidious"}}
+<label class="field"><span>Address of the server</span><input type="text" inputmode="url" name="url" value="{{.URL}}" placeholder="https://invidious.example.com" required autocapitalize="off" spellcheck="false" autofocus><small>The Invidious server your account is on.</small></label>
+<div><button class="btn main">Go on at Invidious{{icon "ext"}}</button><p class="hint">There you allow SubRelay to manage your subscriptions, and only those. Then you come back here.</p></div>
+<details class="more"><summary>Paste a token instead</summary><label class="field"><span>Token</span><input type="password" name="key" autocomplete="off"><small>In Invidious: Preferences, Manage tokens. It needs the scope <code>GET;POST;DELETE:subscriptions*</code>.</small></label></details>
+{{else if eq $id "youtube"}}
+<p class="mut">Google only lets registered apps change subscriptions. As SubRelay runs on your own server, you register it once yourself. It is free and takes about five minutes.</p>
+<ol class="steps">
+<li><span>Make a project in the <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener noreferrer">Google Cloud console</a> and switch on the <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noopener noreferrer">YouTube Data API v3</a>.</span></li>
+<li><span>Fill in the <a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener noreferrer">consent screen</a>: any name, audience External. Then press Publish app under Audience. Otherwise Google ends the connection every 7 days.</span></li>
+<li><span>Under <a href="https://console.cloud.google.com/auth/clients" target="_blank" rel="noopener noreferrer">Clients</a> create one of the type <b>TVs and Limited Input devices</b>, and paste what you get here.</span></li></ol>
+<label class="field"><span>Client ID</span><input type="text" name="client" value="{{.Client}}" required autocomplete="off" spellcheck="false" placeholder="….apps.googleusercontent.com"></label>
+<label class="field"><span>Client secret</span><input type="password" name="secret" required autocomplete="off"></label>
+<div><button class="btn main">Get a code</button><p class="hint">Google allows about 180 changes a day. A longer list takes a few days the first time. Too much effort? <a href="/connect/takeout">Do it by hand instead</a>.</p></div>
+{{else if eq $id "reader"}}
+<p class="mut">SubRelay makes a private address with your list as OPML. A feed reader that can follow an OPML address picks up every change by itself; others import it once. Whoever has the address can read the list, and nothing else.</p>
+<div><button class="btn main">Make the link</button></div>
+{{else}}
+<p class="mut">{{if eq $id "takeout"}}Google hands out your subscriptions as a file, but takes none back. SubRelay reads that file, and for everything new gives you a button that opens the channel with YouTube's subscribe question.{{else}}{{.G.Name}} keeps its list on the device, so the two talk by file: its export comes here, and a file from here goes there. SubRelay remembers what both have, so it can tell what you followed and unfollowed in between. {{.G.Also}}{{end}}</p>
+<div><button class="btn main">Add {{.G.Name}}</button></div>
+{{end}}
+</form>{{end}}

@@ -1,0 +1,6 @@
+{{define "title"}}{{if .Setup}}Set up{{else}}New account{{end}} · SubRelay{{end}}
+{{define "main"}}{{template "way"}}<h1>{{if .Setup}}Welcome to SubRelay{{else}}Make an account{{end}}</h1><p class="mut">{{if .Setup}}One list of the channels you follow, the same in every app you watch in. Make the first account to begin. It looks after this server.{{else}}You get your own list and your own places.{{end}}</p>
+<form class="form" method="post"><label class="field"><span>Name</span><input type="text" name="name" autocomplete="name" maxlength="80" autofocus></label>
+<label class="field"><span>Email</span><input type="email" name="email" autocomplete="username" required><small>Only for signing in. SubRelay sends no mail.</small></label>
+<label class="field"><span>Password</span><input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="72" required><small>At least 8 characters.</small></label>
+<button class="btn main">{{if .Setup}}Begin{{else}}Make the account{{end}}</button>{{if not .Setup}}<p class="mut">Have one already? <a href="/login">Sign in</a></p>{{end}}</form>{{end}}

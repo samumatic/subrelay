@@ -1,0 +1,6 @@
+{{define "title"}}Connect YouTube · SubRelay{{end}}
+{{define "main"}}<a class="crumb" href="/connect/youtube">{{icon "left"}}Start again</a><h1>Type this code at Google</h1>
+<p class="sect code" id="code" data-wait="{{.Wait}}">{{.Code}}</p>
+<div class="row"><a class="btn main" href="{{.URL}}" target="_blank" rel="noopener noreferrer">Open Google{{icon "ext"}}</a><span class="mut">or go to <b>{{.URL}}</b> on any device.</span></div>
+<p class="sect mut">Google warns that it has not checked the app. That is the one you just made yourself: choose Advanced, then go on.</p>
+<p class="mut" id="waiting" role="status">Waiting for you to confirm. This page goes on by itself.</p>{{end}}

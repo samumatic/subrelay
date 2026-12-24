@@ -1,0 +1,3 @@
+{{define "title"}}Add a channel · SubRelay{{end}}
+{{define "main"}}<h1>Follow this channel?</h1><p class="mut">SubRelay looks up <b>{{.Q}}</b> and adds the channel to your list. A link to a video adds the channel it is from.</p>
+<form class="row sect" method="post" action="/channels"><input type="hidden" name="q" value="{{.Q}}"><button class="btn main">Follow</button><a class="btn" href="/">Not now</a></form>{{end}}

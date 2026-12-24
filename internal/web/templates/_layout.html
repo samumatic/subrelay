@@ -1,0 +1,94 @@
+{{define "layout"}}<!doctype html>
+<html lang="en" data-theme="{{.Theme}}">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>{{block "title" .}}SubRelay{{end}}</title>
+<meta name="color-scheme" content="light dark">
+<meta name="theme-color" media="(prefers-color-scheme: dark)" content="#121412">
+<meta name="theme-color" media="(prefers-color-scheme: light)" content="#f5f6f2">
+<link rel="icon" href="/static/icon.svg?v={{.V}}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/icon-192.png?v={{.V}}">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="stylesheet" href="/static/app.css?v={{.V}}">
+<script src="/static/app.js?v={{.V}}" defer></script>
+</head>
+<body{{if not .User}} class="out"{{end}}{{with .Beat}} data-beat="{{.}}"{{end}}>
+{{with .User}}
+<header class="top">
+  <a class="logo" href="/">{{template "mark"}}SubRelay</a>
+  <nav class="nav" aria-label="Pages">{{template "tabs" $}}</nav>
+  <form class="omni" action="/" role="search">
+    {{icon "search"}}
+    <label class="sr" for="omni">Find a channel, or paste a link to add one</label>
+    <input id="omni" name="q" type="search" value="{{$.Q}}" placeholder="Find a channel, or paste a link to add one" autocomplete="off" autocapitalize="off" spellcheck="false">
+    <button class="btn main sm">{{icon "plus"}}Add</button>
+  </form>
+  <a class="me" href="/settings" title="Settings" aria-label="Settings"{{if eq (printf "%.8s" $.Page) "settings"}} aria-current="page"{{end}}>{{mono (or .Name .Email)}}</a>
+</header>
+{{end}}
+<main id="main"{{if not .User}} class="gate"{{else if eq .Page "add" "review" "start" "code" "connect"}} class="slim"{{end}}>{{template "main" .}}</main>
+{{if .User}}
+<nav class="tabbar" aria-label="Pages">{{template "tabs" .}}</nav>
+<form action="/files" method="post" enctype="multipart/form-data" hidden><input type="file" name="file" id="anyfile" aria-label="File"></form>
+{{end}}
+{{with .Flash}}
+<div class="flash{{if .Bad}} err{{end}}" id="flash" role="{{if .Bad}}alert{{else}}status{{end}}">
+  <span>{{.Text}}</span>
+  {{if .Undo}}<form method="post" action="/activity/{{.Undo}}/undo"><button class="act">Undo</button></form>{{end}}
+  {{if .Go}}<a href="{{.Go}}">{{.Label}}</a>{{end}}
+  <button class="iconbtn x" type="button" aria-label="Close">{{icon "x"}}</button>
+</div>
+{{end}}
+<dialog id="dialog"></dialog>
+</body>
+</html>{{end}}
+
+{{define "tabs"}}
+<a href="/"{{if eq .Page "board" "add" "channel" "review"}} aria-current="page"{{end}}><span class="ti">{{icon "list"}}</span>Channels</a>
+<a href="/places"{{if eq .Page "places" "place" "connect" "start" "code"}} aria-current="page"{{end}}><span class="ti">{{icon "places"}}</span>Places</a>
+<a href="/activity"{{if eq .Page "activity"}} aria-current="page"{{end}}><span class="ti">{{icon "clock"}}</span>Activity</a>
+{{end}}
+
+{{define "mark"}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9.300 7H14a4 4 0 0 1 4 4v2.600" fill="none" stroke="currentColor" stroke-width="2.100" stroke-linecap="round"/><circle cx="6" cy="7" r="3.400" fill="var(--lit)"/><circle cx="18" cy="17" r="2.900" fill="none" stroke="var(--lit)" stroke-width="2.100"/></svg>{{end}}
+
+{{define "way"}}<svg class="way" viewBox="0 0 380 92" aria-hidden="true"><path pathLength="1" d="M38 26h236a32 32 0 0 1 32 32v0" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" opacity=".9"/><circle cx="24" cy="26" r="13" fill="var(--lit)"/><g class="end"><circle cx="306" cy="66" r="10.500" fill="var(--bg)" stroke="var(--lit)" stroke-width="5"/></g></svg>{{end}}
+
+{{define "pic"}}<span class="pic h{{hue .ID}}" aria-hidden="true">{{mono .Title}}{{if .Avatar}}<img src="/avatar/{{.ID}}" alt="" loading="lazy" decoding="async">{{end}}</span>{{end}}
+
+{{define "drop"}}<label class="drop">{{icon "up"}}<b>{{.Title}}</b><span>{{.Text}}</span><input type="file" name="file" required></label><noscript><button class="btn main">Read the file</button></noscript>{{end}}
+
+{{define "ways"}}
+<div class="ways" role="radiogroup" aria-label="Direction">
+  <label><input type="radio" name="direction" value="both"{{if eq .Direction "both"}} checked{{end}}><span><b>Both ways</b><small>Follow or unfollow in either one, and the other follows.</small></span>{{icon "both"}}</label>
+  <label><input type="radio" name="direction" value="in"{{if eq .Direction "in"}} checked{{end}}><span><b>Only read {{.Name}}</b><small>Changes there come here. SubRelay changes nothing there.</small></span>{{icon "left"}}</label>
+  <label><input type="radio" name="direction" value="out"{{if eq .Direction "out"}} checked{{end}}><span><b>Only send to {{.Name}}</b><small>Your list goes there. Changes made there are ignored.</small></span>{{icon "right"}}</label>
+</div>
+{{end}}
+
+{{define "events"}}
+{{range .}}
+<section class="day"><h2>{{.Name}}</h2><ul>
+{{range .Events}}<li>
+  <time datetime="{{iso .At}}">{{.Clock}}</time>{{icon .Glyph}}
+  <div class="grow">
+    {{if .Long}}<details><summary{{if .Undone}} class="undone"{{end}}>{{summary .Event}}</summary><ul>
+      {{range $i, $c := .Changes}}{{if lt $i 200}}<li>{{if eq $c.Op "add" "group"}}{{icon "plus"}}{{else}}{{icon "minus"}}{{end}}<span>{{$c.Title}}{{with $c.Group}}, {{.}}{{end}}</span></li>{{end}}{{end}}
+      {{if gt (len .Changes) 200}}<li>and more</li>{{end}}
+    </ul></details>{{else}}<span{{if .Undone}} class="undone"{{end}}>{{summary .Event}}</span>{{end}}
+    {{if .Who}}<div class="mut small">{{if .Outward}}to{{else}}from{{end}} {{.Who}}</div>{{end}}
+  </div>
+  {{if .Undone}}<span class="mut small">undone</span>{{else if and (not .Outward) .Changes}}<form method="post" action="/activity/{{.ID}}/undo"><button class="btn sm">{{icon "undo"}}Undo</button></form>{{end}}
+</li>{{end}}
+</ul></section>
+{{end}}{{end}}
+
+{{define "setnav"}}
+<div class="head flat"><h1>Settings</h1><form method="post" action="/logout"><button class="btn">{{icon "out"}}Sign out</button></form></div>
+<div class="tabs subnav"><nav aria-label="Settings">
+  <a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}>You</a>
+  <a href="/settings/keys"{{if eq .Page "settings-keys"}} aria-current="page"{{end}}>API keys</a>
+  {{if .User.IsAdmin}}<a href="/settings/people"{{if eq .Page "settings-people"}} aria-current="page"{{end}}>People</a>
+  <a href="/settings/instance"{{if eq .Page "settings-instance"}} aria-current="page"{{end}}>This server</a>{{end}}
+</nav></div>
+{{end}}

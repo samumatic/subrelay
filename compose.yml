@@ -1,20 +1,14 @@
 services:
   subrelay:
-    init: true
+    build: .
+    container_name: subrelay
     restart: unless-stopped
-    build:
-      context: .
-      dockerfile: Dockerfile
-      target: runtime
-    env_file: .env
-    environment:
-      AUTH_SECRET: ${AUTH_SECRET}
-      APP_URL: ${APP_URL:-http://localhost:5173}
-      # Connectors can reach LAN/Docker/Tailscale hosts by default (homelab-first).
-      # Set to "true" to restrict them to public addresses, e.g. when untrusted
-      # users can sign in - see "Connecting to apps on your network" in the README.
-      SUBRELAY_OUTBOUND_STRICT: ${SUBRELAY_OUTBOUND_STRICT:-false}
     ports:
       - "5173:5173"
+    user: "1000:1000"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     volumes:
-      - ./subrelay/data:/app/data
+      - ./data:/app/data

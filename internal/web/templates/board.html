@@ -1,0 +1,48 @@
+{{define "title"}}Channels · SubRelay{{end}}
+{{define "main"}}
+{{if and (eq .Total 0) (not .Views)}}
+<div class="head"><div><h1>Bring your channels in</h1><p>SubRelay keeps one list of the channels you follow, and keeps your apps and accounts the same as that list. Start with whatever you have now.</p></div></div>
+<div class="begin">
+  <form action="/files" method="post" enctype="multipart/form-data">{{template "drop" dict "Title" "Drop a file here, or choose one" "Text" "From NewPipe, FreeTube, LibreTube, Invidious, Google Takeout, or any OPML, CSV or list of links. SubRelay sees what it is, and shows you the channels before it adds them."}}</form>
+  <div><h2>Or connect a place</h2><p class="mut">Its channels come in by themselves.</p>
+  <ul class="places">{{range .Kinds}}{{if .Live}}<li><span class="tile">{{icon .Glyph}}</span><div class="grow"><a href="/connect/{{.ID}}">{{.Name}}</a><p>{{.Blurb}}</p></div>{{icon "chev" "mut"}}</li>{{end}}{{end}}</ul>
+  <p class="hint">Or paste the link of a channel or video into the field on top.</p></div>
+</div>
+{{else}}
+<div class="head"><div><h1>{{.Head.Title}}</h1><p>{{.Head.Sub}}</p></div>
+{{with .Head.Place}}{{if .Action}}{{if .Post}}<form method="post" action="{{.To}}"><button class="btn main">{{.Action}}</button></form>{{else}}<a class="btn main" href="{{.To}}">{{.Action}}</a>{{end}}{{end}}{{else}}{{if not .Views}}<a class="btn main" href="/places">Connect a place</a>{{end}}{{end}}</div>
+{{if .Total}}
+<div class="tabs"><nav aria-label="Groups">
+  {{range .Tabs}}<a href="{{.Key}}"{{if .On}} aria-current="page"{{end}}>{{.Name}}<i>{{.Count}}</i></a>{{end}}
+  {{if .Late}}<a class="late" href="/?show=behind"{{if .Behind}} aria-current="page"{{end}}>Not everywhere<i>{{.Late}}</i></a>{{end}}
+</nav><div class="tools">
+  {{if .Group}}<button class="iconbtn" type="button" data-open="groupform" aria-label="Rename or delete this group" title="Rename or delete this group">{{icon "pencil"}}</button>{{end}}
+  <button class="iconbtn" type="button" id="select" aria-label="Select several" title="Select several">{{icon "check"}}</button>
+</div></div>
+<table class="board{{if gt (len .Views) 6}} many{{end}}">
+<thead><tr><th scope="col"><span class="sr">Channel</span></th>
+{{range .Views}}<th scope="col"><a href="/places/{{.ID}}" title="{{.Long}}">{{icon .Glyph .State}}<b>{{.Name}}</b><span class="{{.State}}">{{.Short}}</span></a></th>{{end}}</tr></thead>
+<tbody>
+{{$views := .Views}}{{range .Rows}}<tr data-t="{{.Title}} {{join .Groups " "}}"><td><div class="chan">
+<label class="pick"><span class="sr">Select {{.Title}}</span>{{template "pic" .}}<input type="checkbox" name="id" value="{{.ID}}" form="bulk"></label>
+<a href="/channels/{{.ID}}" data-dialog><b>{{.Title}}</b>{{if .Gone}}<span class="gone">gone from YouTube</span>{{else if .Groups}}<span class="gr">{{join .Groups ", "}}</span>{{end}}</a></div></td>
+{{range $i, $c := .Cells}}<td><span class="lamp {{$c}}" role="img" aria-label="{{template "cell" $c}}"></span></td>{{end}}</tr>
+{{end}}</tbody></table>
+<p class="none" id="none"{{if .Rows}} hidden{{end}}>No channel here has that name.</p>
+<form class="bulk" id="bulk" method="post" action="/channels/bulk">
+  <b>0 selected</b>
+  <input type="text" name="group" list="groups" placeholder="Group" aria-label="Group" autocomplete="off">
+  <datalist id="groups">{{range .Groups}}<option value="{{.Name}}">{{end}}</datalist>
+  <button class="btn" name="do" value="group">Put in group</button>
+  <button class="btn" name="do" value="ungroup">Take out</button>
+  <button class="btn danger" name="do" value="remove">Unfollow</button>
+  <button class="iconbtn" type="button" id="unselect" aria-label="Stop selecting">{{icon "x"}}</button>
+</form>
+{{if .Group}}<template id="groupform"><div class="sheet"><button class="iconbtn close" type="button" aria-label="Close">{{icon "x"}}</button><h1>{{.Group}}</h1>
+<form class="form" method="post" action="/groups"><input type="hidden" name="name" value="{{.Group}}">
+<label class="field"><span>Name</span><input type="text" name="to" value="{{.Group}}" maxlength="60" required><small>Using the name of another group puts both together.</small></label>
+<div class="row"><button class="btn main" name="do" value="rename">Save</button><button class="btn danger" name="do" value="delete" formnovalidate>Delete the group</button></div></form></div></template>{{end}}
+{{else}}<p class="none">Nothing on your list yet. It fills up when the first sync is done.</p>{{end}}
+{{end}}
+{{end}}
+{{define "cell"}}{{if eq . "in"}}there{{else if eq . "go"}}on its way{{else if eq . "miss" "gone"}}missing{{else if eq . "no"}}refused{{else if eq . "idle"}}waiting{{else}}not sent there{{end}}{{end}}

@@ -1,0 +1,51 @@
+{{define "title"}}{{.P.Name}} · SubRelay{{end}}
+{{define "main"}}{{$p := .P}}
+<a class="crumb" href="/places">{{icon "left"}}Places</a>
+<div class="head"><div class="who"><span class="tile">{{icon .P.Glyph}}</span><div><h1>{{.P.Name}}</h1><p><span class="lamp {{.P.State}}"></span><span>{{sentence .P.Long}}</span></p></div></div>
+{{if .P.Kind.Live}}{{if .P.Fresh}}<a class="btn main" href="{{.P.To}}">{{.P.Action}}</a>{{else if .P.Holds}}<a class="btn main" href="{{.P.To}}">{{.P.Action}}</a>{{else}}<div class="row">
+{{if not (or .P.Paused .P.NeedsAuth)}}<form method="post" action="/places/{{.P.ID}}/sync"><button class="btn"{{if eq .P.State "busy"}} disabled{{end}}>{{icon "sync"}}Sync now</button></form>{{end}}
+<form method="post" action="/places/{{.P.ID}}/pause"><button class="btn{{if .P.Paused}} main{{end}}">{{if .P.Paused}}{{icon "play"}}Resume{{else}}{{icon "pause"}}Pause{{end}}</button></form></div>{{end}}{{end}}</div>
+
+{{if .P.Kind.Live}}{{if and .P.LastAt (not .P.Paused)}}<p class="mut">Last synced {{ago .P.LastAt}}, next {{.P.Next}}. Changes you make here go out after a few seconds; {{.P.Name}} is asked for its own {{.Every}}.</p>{{end}}
+{{else if eq .P.Kind.ID "reader"}}
+<section class="sect"><h2>The link</h2><p>Give this address to your feed reader. In FreshRSS: Subscription management, Add a category, Dynamic OPML. {{if .P.LastAt}}Last read {{ago .P.LastAt}}.{{else}}Nothing has read it yet.{{end}}</p>
+<div class="linkbox"><input type="text" id="link" value="{{.Link}}" readonly aria-label="Link"><button class="btn main" type="button" data-copy="link">{{icon "copy"}}Copy</button></div>
+<p class="hint">Add <code>?group=Music</code> for one group only.</p>
+<form method="post" action="/places/{{.P.ID}}/link" data-ask="Make a new link?|The old one stops working at once, and your reader needs the new one."><button class="btn sm">Make a new link</button></form></section>
+{{else}}
+<div class="two">
+<section><h2>1. From {{.P.Name}}</h2><ol class="steps">{{range .G.Get}}<li><span>{{.}}</span></li>{{end}}</ol>
+<form action="/places/{{.P.ID}}/file" method="post" enctype="multipart/form-data">{{template "drop" dict "Title" "Drop the export here" "Text" "You see what it would change first."}}</form></section>
+<section><h2>2. To {{.P.Name}}</h2>
+{{if eq .P.Kind.ID "takeout"}}<p class="mut">{{if .Missing}}These are on your list, but not in your YouTube account as far as SubRelay knows. Subscribe to each and press Done.{{else}}Your YouTube account has everything on the list.{{end}}</p>
+<ul class="where">{{range .Missing}}<li>{{template "pic" .}}<span class="grow">{{.Title}}</span>{{template "byhand" dict "C" . "P" $p.ID}}</li>{{end}}</ul>
+{{else}}<ol class="steps">{{range .G.Give}}<li><span>{{.}}</span></li>{{end}}</ol>
+<div class="row"><a class="btn {{if or .Missing (not .P.LastAt)}}main{{end}}" href="/files/{{.P.Kind.Format}}?place={{.P.ID}}" download>{{icon "down"}}Download {{n .Total "channel"}}</a>
+{{if .P.Batch}}<form method="post" action="/places/{{.P.ID}}/takeback"><button class="plain mut">I did not import it after all</button></form>{{end}}</div>
+<p class="hint">The file holds the whole list. {{.P.Name}} skips what it has already.{{if and .HasGroups (ne .P.Kind.Format "freetube")}} Groups do not fit in this file.{{end}}</p>{{end}}</section></div>
+{{end}}
+
+{{if .Left}}<section class="sect"><h2>Take out by hand</h2><p>You unfollowed {{if eq (len .Left) 1}}this channel{{else}}these channels{{end}}, but a file can only add. Unfollow {{if eq (len .Left) 1}}it{{else}}them{{end}} in {{.P.Name}} as well.</p>
+<ul class="mini">{{range .Left}}<li>{{template "pic" .}}<span class="nm">{{.Title}}</span></li>{{end}}</ul><form class="after" method="post" action="/places/{{.P.ID}}/tidied"><button class="btn">{{icon "check"}}Done</button></form></section>{{end}}
+{{if .Refusals}}<section class="sect"><h2>Not taken</h2><p>{{.P.Name}} refuses {{if eq (len .Refusals) 1}}this channel{{else}}these channels{{end}}. Everything else is in step.</p>
+<ul class="where">{{range .Refusals}}<li>{{template "pic" .}}<div class="grow">{{.Title}}<div class="mut small">{{index $p.Reasons .ID}}</div></div></li>{{end}}</ul><form class="after" method="post" action="/places/{{.P.ID}}/retry"><button class="btn">Try again</button></form></section>{{end}}
+{{if and .Missing (ne .P.Kind.ID "takeout") (not .P.Fresh)}}<section class="sect"><h2>{{if .P.Kind.Live}}{{if .P.Paused}}Waiting{{else}}On the way{{end}}{{else}}Missing there{{end}}</h2><ul class="mini">{{range $i, $c := .Missing}}{{if lt $i 60}}<li>{{template "pic" $c}}<span class="nm">{{$c.Title}}</span></li>{{end}}{{end}}</ul>{{if gt (len .Missing) 60}}<p class="mut">and {{len (slice .Missing 60)}} more</p>{{end}}</section>{{end}}
+
+<div class="stack sect">
+<section><div><h2>How it syncs</h2>{{if eq .P.Kind.ID "reader"}}<p>A reader only reads.</p>{{end}}</div>
+<form class="form" method="post" action="/places/{{.P.ID}}">
+<label class="field"><span>Name</span><input type="text" name="name" value="{{.P.Name}}" maxlength="60" required></label>
+{{if .P.Kind.Live}}{{template "ways" .P}}{{end}}
+{{if ne .P.Kind.ID "reader"}}<label class="tick"><input type="checkbox" name="removals" value="1"{{if .P.Removals}} checked{{end}}><span><b>Unfollowing counts too</b><small>Off: channels only ever get added, on both sides. When a place suddenly misses many channels, SubRelay always asks first.</small></span></label>{{end}}
+<div><button class="btn main">Save</button></div></form></section>
+{{if .P.Kind.Live}}<section id="connection"><div><h2>Connection</h2><p>Stored encrypted, and never shown again.</p></div>
+<form class="form" method="post" action="/places/{{.P.ID}}/connection">
+{{if eq .P.Kind.ID "youtube"}}<p class="mut">Google sometimes ends the connection, for example 7 days after it was made while your app is still in testing. Connecting again takes one code.</p>
+<div><button class="btn{{if .P.NeedsAuth}} main{{end}}">Get a new code</button></div>
+<details class="more"><summary>Use another Google client</summary><div class="form"><label class="field"><span>Client ID</span><input type="text" name="client" autocomplete="off"></label><label class="field"><span>Client secret</span><input type="password" name="secret" autocomplete="off"></label></div></details>
+{{else}}<label class="field"><span>Address</span><input type="text" inputmode="url" name="url" value="{{.P.Config.URL}}" required autocapitalize="off" spellcheck="false"></label>
+<label class="field"><span>{{if eq .P.Kind.ID "invidious"}}New token{{else}}New API key{{end}}</span><input type="password" name="key" autocomplete="off"><small>{{if eq .P.Kind.ID "invidious"}}Leave it empty to get one from Invidious.{{else}}Leave it empty to keep the one in use.{{end}}</small></label>
+<div><button class="btn{{if .P.NeedsAuth}} main{{end}}">Connect again</button></div>{{end}}</form></section>{{end}}
+{{if .Days}}<section><div><h2>Lately</h2><p><a href="/activity?place={{.P.ID}}">Everything from {{.P.Name}}</a></p></div><div>{{template "events" .Days}}</div></section>{{end}}
+<section><div><h2>Disconnect</h2></div><form method="post" action="/places/{{.P.ID}}/delete" data-ask="Disconnect {{.P.Name}}?|Your list and {{.P.Name}} both keep their channels. They just stop following each other."><p class="mut">Your list and {{.P.Name}} both keep their channels.</p><br><button class="btn danger">Disconnect</button></form></section>
+</div>{{end}}

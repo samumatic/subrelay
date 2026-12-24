@@ -1,0 +1,12 @@
+{{define "title"}}People · SubRelay{{end}}
+{{define "main"}}{{template "setnav" .}}<div class="stack">
+<section><div><h2>People</h2><p>Everybody has their own list and places. Admins look after the server, but see nobody's list.</p></div><ul class="list">{{range .People}}{{$me := eq .ID $.User.ID}}<li><div class="grow"><b>{{or .Name .Email}}</b>{{if .Admin}} <span class="mut small">admin</span>{{end}}{{if .Off}} <span class="bad small">paused</span>{{end}}<div class="mut small">{{.Email}}{{if .SSO}}, single sign-on{{end}}. {{n .Channels "channel"}}, {{if .Seen}}here {{ago .Seen}}{{else}}never signed in{{end}}</div>
+{{if not $me}}<details class="more"><summary class="small">Change</summary><form class="row" method="post" action="/settings/people/{{.ID}}">
+<button class="btn sm" name="do" value="{{if .Admin}}demote{{else}}promote{{end}}">{{if .Admin}}No longer an admin{{else}}Make an admin{{end}}</button>
+<button class="btn sm" name="do" value="{{if .Off}}resume{{else}}pause{{end}}">{{if .Off}}Let in again{{else}}Lock out{{end}}</button>
+<button class="btn sm danger" name="do" value="delete" data-ask="Delete {{.Email}}?|Their list, places and history go too. This cannot be undone.">Delete</button></form>
+<form class="row" method="post" action="/settings/people/{{.ID}}"><input type="password" name="password" placeholder="New password" aria-label="New password" minlength="8" maxlength="72" autocomplete="new-password" required><button class="btn" name="do" value="password">Set password</button></form></details>{{end}}</div></li>{{end}}</ul></section>
+<section><div><h2>Add somebody</h2><p>Tell them the password yourself. SubRelay sends no mail.</p></div><form class="form" method="post" action="/settings/people">
+<label class="field"><span>Name</span><input type="text" name="name" maxlength="80" autocomplete="off"></label><label class="field"><span>Email</span><input type="email" name="email" required autocomplete="off"></label>
+<label class="field"><span>Password</span><input type="password" name="password" minlength="8" maxlength="72" autocomplete="new-password"><small>Leave it empty if they use single sign-on.</small></label>
+<label class="tick"><input type="checkbox" name="admin" value="1"><span><b>Admin</b></span></label><div><button class="btn main">Add</button></div></form></section></div>{{end}}

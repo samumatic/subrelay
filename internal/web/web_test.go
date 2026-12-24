@@ -1,0 +1,517 @@
+package web
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/samumatic/subrelay/internal/auth"
+	"github.com/samumatic/subrelay/internal/db"
+	"github.com/samumatic/subrelay/internal/places"
+	"github.com/samumatic/subrelay/internal/relay"
+	"github.com/samumatic/subrelay/internal/yt"
+)
+
+func id(s string) string { return "UC" + strings.Repeat(s, 22) }
+
+type env struct {
+	t   *testing.T
+	s   *Server
+	url string
+}
+
+// newEnv is a whole server; YouTube knows @fresh and nothing else.
+func newEnv(t *testing.T) *env {
+	t.Helper()
+	dir := t.TempDir()
+	d, err := db.Open(dir + "/relay.db")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { d.Close() })
+	secret, err := auth.LoadSecret(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tube := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/@fresh" {
+			http.NotFound(w, r)
+			return
+		}
+		fmt.Fprintf(w, `<link rel="canonical" href="https://www.youtube.com/channel/%s"><meta property="og:title" content="Fresh &lt;b&gt;">`, id("f"))
+	}))
+	t.Cleanup(tube.Close)
+	lib := &relay.Library{DB: d}
+	store := &relay.Store{DB: d, Secret: secret}
+	clients := places.Clients{Own: places.OwnClient(false), Google: http.DefaultClient}
+	client := yt.New()
+	client.BaseURL = tube.URL
+	s := &Server{DB: d, Lib: lib, Store: store, Sync: relay.NewSyncer(lib, store, clients.Open), YT: client, Clients: clients, Secret: secret, DataDir: dir, Version: "test"}
+	h, err := s.Handler()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(h)
+	t.Cleanup(srv.Close)
+	return &env{t, s, srv.URL}
+}
+
+// person is a browser that is signed in, or not when email is empty.
+type person struct {
+	*env
+	c  *http.Client
+	id string
+}
+
+func (e *env) person(email string, admin bool) *person {
+	e.t.Helper()
+	jar, _ := cookiejar.New(nil)
+	p := &person{env: e, c: &http.Client{Jar: jar}}
+	if email == "" {
+		return p
+	}
+	u, err := auth.CreateUser(e.s.DB, email, "", "long enough 1", admin)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	p.id = u.ID
+	if at, body := p.post("/login", url.Values{"email": {email}, "password": {"long enough 1"}}); at != "/" {
+		e.t.Fatalf("sign-in ended at %s: %s", at, body)
+	}
+	return p
+}
+
+func (p *person) do(req *http.Request) (at string, status int, body string) {
+	p.t.Helper()
+	res, err := p.c.Do(req)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	defer res.Body.Close()
+	b, _ := io.ReadAll(res.Body)
+	return res.Request.URL.RequestURI(), res.StatusCode, string(b)
+}
+
+func (p *person) get(path string) (string, int, string) {
+	p.t.Helper()
+	req, _ := http.NewRequest("GET", p.url+path, nil)
+	return p.do(req)
+}
+
+func (p *person) post(path string, form url.Values) (string, string) {
+	p.t.Helper()
+	req, _ := http.NewRequest("POST", p.url+path, strings.NewReader(form.Encode()))
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	at, _, body := p.do(req)
+	return at, body
+}
+
+func (p *person) send(path, name, content string, fields ...string) (string, string) {
+	p.t.Helper()
+	var b bytes.Buffer
+	m := multipart.NewWriter(&b)
+	if name != "" {
+		w, _ := m.CreateFormFile("file", name)
+		io.WriteString(w, content)
+	}
+	for i := 0; i+1 < len(fields); i += 2 {
+		m.WriteField(fields[i], fields[i+1])
+	}
+	m.Close()
+	req, _ := http.NewRequest("POST", p.url+path, &b)
+	req.Header.Set("Content-Type", m.FormDataContentType())
+	at, _, body := p.do(req)
+	return at, body
+}
+
+func (p *person) follow(ids ...string) {
+	p.t.Helper()
+	var cs []relay.Change
+	for _, i := range ids {
+		cs = append(cs, relay.Change{Op: relay.Add, ID: i, Title: "Channel " + i[2:4]})
+	}
+	if _, err := p.s.Lib.Apply(p.id, relay.You, "", cs); err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+func (p *person) want(what string, ids ...string) {
+	p.t.Helper()
+	set, err := p.s.Lib.Set(p.id)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	var got []string
+	for i := range set {
+		got = append(got, i)
+	}
+	slices.Sort(got)
+	slices.Sort(ids)
+	if !slices.Equal(got, ids) {
+		p.t.Errorf("%s: list is %v, want %v", what, got, ids)
+	}
+}
+
+func has(t *testing.T, what, body string, parts ...string) {
+	t.Helper()
+	for _, p := range parts {
+		if !strings.Contains(body, p) {
+			t.Errorf("%s: %q is missing", what, p)
+		}
+	}
+}
+
+func newPipe(ids ...string) string {
+	var subs []string
+	for _, i := range ids {
+		subs = append(subs, fmt.Sprintf(`{"service_id":0,"url":"https://www.youtube.com/channel/%s","name":"Channel %s"}`, i, i[2:4]))
+	}
+	return `{"app_version":"0.27","app_version_int":999,"subscriptions":[` + strings.Join(subs, ",") + `]}`
+}
+
+func TestSetupAndGates(t *testing.T) {
+	e := newEnv(t)
+	guest := e.person("", false)
+	if at, _, _ := guest.get("/"); at != "/setup" {
+		t.Errorf("a new server starts at %s", at)
+	}
+	if at, _ := guest.post("/setup", url.Values{"email": {"a@x.org"}, "password": {""}}); at != "/setup" {
+		t.Errorf("setup without a password ended at %s", at)
+	}
+	at, body := guest.post("/setup", url.Values{"email": {"a@x.org"}, "password": {"long enough 1"}})
+	if at != "/" {
+		t.Fatalf("setup ended at %s", at)
+	}
+	has(t, "empty start", body, "Bring your channels in")
+
+	other := e.person("", false)
+	if at, _ := other.post("/setup", url.Values{"email": {"b@x.org"}, "password": {"long enough 1"}}); at != "/login" {
+		t.Errorf("a second setup ended at %s", at)
+	}
+	if at, _ := other.post("/register", url.Values{"email": {"b@x.org"}, "password": {"long enough 1"}}); at != "/login" {
+		t.Errorf("registering while it is off ended at %s", at)
+	}
+	if auth.UserCount(e.s.DB) != 1 {
+		t.Error("an account was made that should not exist")
+	}
+	if at, _, _ := other.get("/places?x=1"); at != "/login?next=%2Fplaces%3Fx%3D1" {
+		t.Errorf("a guest was sent to %s", at)
+	}
+	if _, status, _ := other.get("/api/subscriptions"); status != 401 {
+		t.Errorf("the API answers a guest with %d", status)
+	}
+	if _, status, _ := other.get("/healthz"); status != 200 {
+		t.Errorf("health answers %d", status)
+	}
+	b := e.person("b@x.org", false)
+	if _, status, _ := b.get("/settings/people"); status != 404 {
+		t.Errorf("somebody who is no admin gets %d for the people page", status)
+	}
+}
+
+func TestEveryPageRenders(t *testing.T) {
+	e := newEnv(t)
+	a := e.person("a@x.org", true)
+	a.follow(id("a"), id("b"))
+	a.post("/connect/newpipe", nil)
+	a.post("/connect/takeout", nil)
+	a.post("/connect/reader", nil)
+	pages := []string{"/", "/?q=chan", "/?show=behind", "/?show=none", "/channels/" + id("a"), "/places", "/activity", "/settings", "/settings/keys",
+		"/settings/people", "/settings/instance", "/connect/youtube", "/connect/tubeshelf", "/connect/invidious", "/connect/freetube", "/connect/libretube"}
+	ps, err := e.s.Store.Places(a.id)
+	if err != nil || len(ps) != 3 {
+		t.Fatalf("%d places, %v", len(ps), err)
+	}
+	for _, p := range ps {
+		pages = append(pages, "/places/"+p.ID, "/activity?place="+p.ID)
+	}
+	for _, p := range pages {
+		_, status, body := a.get(p)
+		// A template that fails half way leaves the page without its end.
+		if status != 200 || !strings.HasSuffix(strings.TrimSpace(body), "</html>") {
+			t.Errorf("%s: status %d, complete: %v", p, status, strings.HasSuffix(strings.TrimSpace(body), "</html>"))
+		}
+		if strings.Contains(body, "style=") || strings.Contains(body, "onclick=") {
+			t.Errorf("%s: has inline style or script, which the security policy blocks", p)
+		}
+	}
+	if _, status, _ := a.get("/nothing-here"); status != 404 {
+		t.Errorf("an unknown page answers %d", status)
+	}
+}
+
+func TestForeignSitesCannotPost(t *testing.T) {
+	e := newEnv(t)
+	a := e.person("a@x.org", true)
+	a.follow(id("a"))
+	req, _ := http.NewRequest("POST", e.url+"/channels/"+id("a")+"/remove", nil)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	if _, status, _ := a.do(req); status != 403 {
+		t.Errorf("a foreign site's form got %d", status)
+	}
+	a.want("after a foreign post", id("a"))
+}
+
+func TestAddRemoveUndo(t *testing.T) {
+	e := newEnv(t)
+	a := e.person("a@x.org", true)
+	a.follow(id("a"))
+	_, body := a.post("/channels", url.Values{"q": {"@fresh"}})
+	has(t, "after adding", body, "You follow Fresh &lt;b&gt; now", "2 channels")
+	if strings.Contains(body, "Fresh <b>") {
+		t.Error("a channel title reached the page unescaped")
+	}
+	a.want("added", id("a"), id("f"))
+	_, body = a.post("/channels", url.Values{"q": {"@nobody"}})
+	has(t, "unknown channel", body, "YouTube knows no channel")
+
+	_, body = a.post("/channels/bulk", url.Values{"id": {id("a"), id("f")}, "do": {"remove"}})
+	a.want("removed both")
+	undo := regexp.MustCompile(`/activity/(\d+)/undo`).FindString(body)
+	if undo == "" {
+		t.Fatal("the message offers no undo")
+	}
+	b := e.person("b@x.org", false)
+	b.post(undo, nil)
+	a.want("somebody else's undo")
+	a.post(undo, nil)
+	a.want("undone", id("a"), id("f"))
+
+	a.post("/channels/"+id("a")+"/groups", url.Values{"new": {"Music"}})
+	_, _, body = a.get("/?group=music")
+	has(t, "group page", body, "Channel aa")
+	if strings.Contains(body, "/channels/"+id("f")) {
+		t.Error("the group page shows a channel of no group")
+	}
+}
+
+func TestPeopleAreSeparate(t *testing.T) {
+	e := newEnv(t)
+	a, b := e.person("a@x.org", true), e.person("b@x.org", false)
+	a.follow(id("a"))
+	a.post("/connect/newpipe", nil)
+	ps, _ := e.s.Store.Places(a.id)
+	at, _ := a.send("/places/"+ps[0].ID+"/file", "np.json", newPipe(id("c")))
+	if !strings.HasPrefix(at, "/reviews/") {
+		t.Fatalf("the upload ended at %s", at)
+	}
+	for _, p := range []string{"/channels/" + id("a"), "/places/" + ps[0].ID, "/files/newpipe?place=" + ps[0].ID} {
+		if _, status, _ := b.get(p); status != 404 {
+			t.Errorf("somebody else gets %d for %s", status, p)
+		}
+	}
+	b.post(at, url.Values{"do": {"apply"}, "on": {"0"}})
+	b.post("/places/"+ps[0].ID+"/delete", nil)
+	a.want("after somebody else's tries", id("a"))
+	b.want("their own list")
+	if now, _ := e.s.Store.Places(a.id); len(now) != 1 {
+		t.Error("somebody else deleted a place")
+	}
+}
+
+func TestFileRoundTrip(t *testing.T) {
+	e := newEnv(t)
+	a := e.person("a@x.org", true)
+
+	// Dropped on an empty server: it only adds, and offers to keep the app in step.
+	at, body := a.send("/files", "newpipe.json", newPipe(id("a"), id("b"), id("c")))
+	has(t, "first file", body, "3 new channels from NewPipe", "Keep NewPipe in step")
+	a.want("before the decision")
+	a.post(at, url.Values{"do": {"apply"}, "on": {"0", "1", "2"}, "remember": {"1"}})
+	a.want("after it", id("a"), id("b"), id("c"))
+	ps, _ := e.s.Store.Places(a.id)
+	if len(ps) != 1 || ps[0].Kind.ID != "newpipe" {
+		t.Fatalf("places: %v", ps)
+	}
+
+	// The next one finds that place by itself, and knows what is gone there.
+	at, body = a.send("/files", "newpipe.json", newPipe(id("a"), id("b"), id("d")))
+	has(t, "second file", body, "Your NewPipe file changes 2 things", "Unfollow 1 channel")
+	a.post(at, url.Values{"do": {"apply"}, "on": {"0", "1"}})
+	a.want("after the second", id("a"), id("b"), id("d"))
+
+	// A change here is missing there until the file was taken.
+	a.follow(id("e"))
+	_, _, body = a.get("/")
+	has(t, "behind", body, "1 behind")
+	_, _, file := a.get("/files/newpipe?place=" + ps[0].ID)
+	has(t, "download", file, id("a"), id("e"), "service_id")
+	_, _, body = a.get("/")
+	has(t, "in step again", body, "the same in NewPipe")
+	a.post("/places/"+ps[0].ID+"/takeback", nil)
+	_, _, body = a.get("/")
+	has(t, "taken back", body, "1 behind")
+
+	at, body = a.send("/files", "x.txt", "nothing of use")
+	if strings.HasPrefix(at, "/reviews/") {
+		t.Error("a file without channels opened a review")
+	}
+	has(t, "useless file", body, `class="flash err"`)
+}
+
+func TestShareSheet(t *testing.T) {
+	e := newEnv(t)
+	a := e.person("a@x.org", true)
+	at, _ := a.send("/share", "", "", "text", "Look at this https://youtu.be/dQw4w9WgXcQ")
+	if at != "/?q=https%3A%2F%2Fyoutu.be%2FdQw4w9WgXcQ" {
+		t.Errorf("a shared link ended at %s", at)
+	}
+	if at, _ = a.send("/share", "np.json", newPipe(id("a"))); !strings.HasPrefix(at, "/reviews/") {
+		t.Errorf("a shared file ended at %s", at)
+	}
+}
+
+func TestReaderLink(t *testing.T) {
+	e := newEnv(t)
+	a, guest := e.person("a@x.org", true), e.person("", false)
+	a.follow(id("a"))
+	_, body := a.post("/connect/reader", nil)
+	link := regexp.MustCompile(`/list/[\w-]+`).FindString(body)
+	if link == "" {
+		t.Fatal("the page shows no link")
+	}
+	_, status, list := guest.get(link)
+	if status != 200 {
+		t.Fatalf("the link answers %d", status)
+	}
+	has(t, "list", list, "<opml", id("a"))
+	ps, _ := e.s.Store.Places(a.id)
+	a.post("/places/"+ps[0].ID+"/link", nil)
+	if _, status, _ = guest.get(link); status != 404 {
+		t.Errorf("the old link still answers %d", status)
+	}
+	if _, status, _ = guest.get("/list/x"); status != 404 {
+		t.Errorf("a made-up link answers %d", status)
+	}
+}
+
+func TestAPI(t *testing.T) {
+	e := newEnv(t)
+	a := e.person("a@x.org", true)
+	a.follow(id("a"), id("b"))
+	key, err := auth.NewAPIKey(e.s.DB, a.id, "test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	guest := e.person("", false)
+	call := func(method, path, body string, wantStatus int) map[string]any {
+		t.Helper()
+		req, _ := http.NewRequest(method, e.url+path, strings.NewReader(body))
+		req.Header.Set("Authorization", "Bearer "+key)
+		_, status, raw := guest.do(req)
+		if status != wantStatus {
+			t.Errorf("%s %s: status %d, want %d: %s", method, path, status, wantStatus, raw)
+		}
+		var out map[string]any
+		json.Unmarshal([]byte(raw), &out)
+		return out
+	}
+	call("POST", "/api/subscriptions", `{"channel":"@fresh","groups":["Tech"]}`, 201)
+	call("POST", "/api/subscriptions", `{"channel":"@fresh"}`, 200)
+	call("POST", "/api/subscriptions", `{"channel":"@nobody"}`, 404)
+	call("POST", "/api/subscriptions", `{}`, 400)
+	a.want("added", id("a"), id("b"), id("f"))
+	call("DELETE", "/api/subscriptions/"+id("b"), "", 204)
+	call("DELETE", "/api/subscriptions/x", "", 400)
+
+	ids := func(s ...string) string { b, _ := json.Marshal(map[string]any{"channelIds": s}); return string(b) }
+	if out := call("GET", "/api/sync/subscriptions?shape=ids", "", 200); out["count"] != 2.0 {
+		t.Errorf("export: %v", out)
+	}
+	if out := call("POST", "/api/sync/subscriptions?mode=preview", ids(id("a"), id("b"), id("c")), 200); out["added"] != 1.0 || out["applied"] != false {
+		t.Errorf("preview: %v", out)
+	}
+	a.want("after a preview", id("a"), id("f"))
+	// A script that sends its whole list does not bring back what was unfollowed.
+	if out := call("POST", "/api/sync/subscriptions", ids(id("a"), id("b"), id("c")), 200); out["added"] != 1.0 || out["skippedRemoved"] != 1.0 {
+		t.Errorf("merge: %v", out)
+	}
+	a.want("merged", id("a"), id("c"), id("f"))
+	call("POST", "/api/sync/subscriptions?mode=replace", ids(id("b")), 200)
+	a.want("replaced", id("b"))
+	call("POST", "/api/sync/subscriptions?mode=replace", `{"channelIds":[]}`, 400)
+	a.want("replaced with nothing", id("b"))
+	call("GET", "/api/sync/capabilities", "", 200)
+	call("GET", "/api/nothing", "", 404)
+	e.s.DB.Exec(`UPDATE users SET disabled = 1`)
+	call("GET", "/api/subscriptions", "", 401)
+}
+
+func TestConnectTubeShelf(t *testing.T) {
+	shelf := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer good" && r.Header.Get("X-API-Key") != "good" {
+			w.WriteHeader(401)
+			return
+		}
+		fmt.Fprintf(w, `<opml version="2.0"><body><outline text="Tech" title="Tech"><outline text="One" title="One" xmlUrl="https://www.youtube.com/feeds/videos.xml?channel_id=%s"/></outline></body></opml>`, id("s"))
+	}))
+	defer shelf.Close()
+	e := newEnv(t)
+	a := e.person("a@x.org", true)
+	a.follow(id("a"))
+	_, body := a.post("/connect/tubeshelf", url.Values{"url": {shelf.URL}, "key": {"bad"}})
+	has(t, "wrong key", body, "does not accept the key", shelf.URL)
+	at, body := a.post("/connect/tubeshelf", url.Values{"url": {shelf.URL}, "key": {"good"}})
+	if !strings.HasSuffix(at, "/start") {
+		t.Fatalf("connecting ended at %s: %s", at, body)
+	}
+	a.want("nothing moves before the start", id("a"))
+	ps, _ := e.s.Store.Places(a.id)
+	if !ps[0].Paused {
+		t.Error("a new place syncs before it was started")
+	}
+	_, _, body = a.get("/places/" + ps[0].ID)
+	if strings.Contains(body, "good\"") {
+		t.Error("the page shows the stored key")
+	}
+	// A stored key never goes to a new address.
+	_, body = a.post("/places/"+ps[0].ID+"/connection", url.Values{"url": {"http://127.0.0.1:1"}, "key": {""}})
+	has(t, "new address, no key", body, "Paste the API key again")
+}
+
+func TestPasswordChangeEndsOtherSessions(t *testing.T) {
+	e := newEnv(t)
+	a := e.person("a@x.org", true)
+	jar, _ := cookiejar.New(nil)
+	second := &person{env: e, c: &http.Client{Jar: jar}, id: a.id}
+	second.post("/login", url.Values{"email": {"a@x.org"}, "password": {"long enough 1"}})
+	if at, _ := a.post("/settings/password", url.Values{"current": {"wrong"}, "new": {"even longer 2"}}); at != "/settings" {
+		t.Errorf("ended at %s", at)
+	}
+	if at, _, _ := second.get("/settings"); at != "/settings" {
+		t.Error("a wrong password signed the other device out")
+	}
+	a.post("/settings/password", url.Values{"current": {"long enough 1"}, "new": {"even longer 2"}})
+	if at, _, _ := a.get("/settings"); at != "/settings" {
+		t.Error("the device that changed the password was signed out")
+	}
+	if at, _, _ := second.get("/settings"); !strings.HasPrefix(at, "/login") {
+		t.Error("the other device is still signed in")
+	}
+}
+
+func TestSmallHelpers(t *testing.T) {
+	for in, want := range map[string]string{"/places?x=1": "/places?x=1", "//evil.example": "/", "/\\evil.example": "/", "https://evil.example": "/", "/\t/evil.example": "/", "": "/"} {
+		if got := localPath(in); got != want {
+			t.Errorf("localPath(%q) = %q", in, got)
+		}
+	}
+	for in, want := range map[string]string{"Two Minute Maps": "TM", "3Blue1Brown": "3", "  ": "?", "Ärger & Öl": "ÄÖ", "It's Fine": "IF"} {
+		if got := monogram(in); got != want {
+			t.Errorf("monogram(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if a, b, c := count(1, "entry"), count(2, "entry"), count(2, "day"); a != "1 entry" || b != "2 entries" || c != "2 days" {
+		t.Error(a, b, c)
+	}
+}
