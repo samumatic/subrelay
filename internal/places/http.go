@@ -49,12 +49,16 @@ func allowed(ip netip.Addr, strict bool) error {
 	return nil
 }
 
-// CleanURL tidies a typed server address: https unless http was typed, no
-// trailing slash, query or login.
+// CleanURL tidies a typed server address: no trailing slash, query or login.
+// Without http or https in front it is https, or http inside a network, where
+// servers seldom have a certificate.
 func CleanURL(s string) (string, error) {
 	s = strings.TrimSpace(s)
 	if !strings.Contains(s, "://") {
 		s = "https://" + s
+		if u, err := url.Parse(s); err == nil && inside(u) {
+			s = "http" + strings.TrimPrefix(s, "https")
+		}
 	}
 	u, err := url.Parse(s)
 	if err != nil || u.Host == "" || (u.Scheme != "http" && u.Scheme != "https") {
@@ -62,6 +66,19 @@ func CleanURL(s string) (string, error) {
 	}
 	u.User, u.RawQuery, u.Fragment = nil, "", ""
 	return strings.TrimRight(u.String(), "/"), nil
+}
+
+// inside reports that an address is a private one, or a name without a dot,
+// and not on a port that is known for https.
+func inside(u *url.URL) bool {
+	if p := u.Port(); p == "443" || p == "8443" {
+		return false
+	}
+	ip, err := netip.ParseAddr(u.Hostname())
+	if err != nil {
+		return u.Hostname() != "" && !strings.Contains(u.Hostname(), ".")
+	}
+	return ip.IsPrivate() || ip.IsLoopback()
 }
 
 // api calls a JSON API with a bearer token.
@@ -138,6 +155,8 @@ func reach(name string, err error) error {
 		return fmt.Errorf("%s did not answer in time", name)
 	case errors.Is(err, syscall.ECONNREFUSED):
 		return fmt.Errorf("%s is not running at that address", name)
+	case errors.Is(err, http.ErrSchemeMismatch):
+		return fmt.Errorf("%s answers there without encryption; write http:// in front of the address", name)
 	case errors.As(err, &op):
 		return fmt.Errorf("%s could not be reached: %v", name, op.Err)
 	}

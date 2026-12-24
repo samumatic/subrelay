@@ -23,14 +23,15 @@
 <thead><tr><th scope="col"><span class="sr">Channel</span></th>
 {{range .Views}}<th scope="col"><a href="/places/{{.ID}}" title="{{.Long}}">{{icon .Glyph .State}}<b>{{.Name}}</b><span class="{{.State}}">{{.Short}}</span></a></th>{{end}}</tr></thead>
 <tbody>
-{{$views := .Views}}{{range .Rows}}<tr data-t="{{.Title}} {{join .Groups " "}}"><td><div class="chan">
+{{$views := .Views}}{{range .Rows}}<tr data-t="{{.Title}} {{join .Groups " "}}"{{if .Hide}} hidden{{end}}><td><div class="chan">
 <label class="pick"><span class="sr">Select {{.Title}}</span>{{template "pic" .}}<input type="checkbox" name="id" value="{{.ID}}" form="bulk"></label>
 <a href="/channels/{{.ID}}" data-dialog><b>{{.Title}}</b>{{if .Gone}}<span class="gone">gone from YouTube</span>{{else if .Groups}}<span class="gr">{{join .Groups ", "}}</span>{{end}}</a></div></td>
 {{range $i, $c := .Cells}}<td><span class="lamp {{$c}}" role="img" aria-label="{{template "cell" $c}}"></span></td>{{end}}</tr>
 {{end}}</tbody></table>
-<p class="none" id="none"{{if .Rows}} hidden{{end}}>No channel here has that name.</p>
+<div class="none" id="none"{{if .Shown}} hidden{{end}}>{{if .Part}}<p>No channel on this tab has that name.</p><p><a class="btn" data-find="/?q=" href="/?q={{.Q}}">Look in the whole list</a></p>
+{{else}}<p>You follow no channel with that name.</p><p><a class="btn" data-find="https://www.youtube.com/results?sp=EgIQAg%3D%3D&amp;search_query=" href="https://www.youtube.com/results?sp=EgIQAg%3D%3D&amp;search_query={{.Q}}" target="_blank" rel="noopener noreferrer">Look for it on YouTube{{icon "ext"}}</a></p><p class="small">To follow it, paste its link into the field on top.</p>{{end}}</div>
 <form class="bulk" id="bulk" method="post" action="/channels/bulk">
-  <b>0 selected</b>
+  <b>0 selected</b><button class="plain" type="button" id="all">Select all</button>
   <input type="text" name="group" list="groups" placeholder="Group" aria-label="Group" autocomplete="off">
   <datalist id="groups">{{range .Groups}}<option value="{{.Name}}">{{end}}</datalist>
   <button class="btn" name="do" value="group">Put in group</button>

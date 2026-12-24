@@ -121,15 +121,24 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, form string, adm
 }
 
 func (s *Server) oidcStart(w http.ResponseWriter, r *http.Request) {
-	redirect, cookie, err := auth.OIDCStart(r.Context(), s.DB, s.Secret, r.PathValue("provider"), baseURL(r))
+	invite := r.URL.Query().Get("invite")
+	redirect, cookie, err := auth.OIDCStart(r.Context(), s.DB, s.Secret, r.PathValue("provider"), invite, baseURL(r))
 	if err != nil {
-		s.fail(w, r, "/login", err)
+		s.fail(w, r, cameFrom(invite), err)
 		return
 	}
 	// Lax, so the cookie comes along when the provider sends the browser back.
 	http.SetCookie(w, &http.Cookie{Name: flowCookie, Value: cookie, Path: auth.CallbackPath, HttpOnly: true,
 		Secure: isHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: 600})
 	http.Redirect(w, r, redirect, http.StatusFound)
+}
+
+// cameFrom is the page a sign-in through a provider began at.
+func cameFrom(invite string) string {
+	if invite != "" {
+		return "/join/" + url.PathEscape(invite)
+	}
+	return "/login"
 }
 
 func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
@@ -140,13 +149,14 @@ func (s *Server) oidcCallback(w http.ResponseWriter, r *http.Request) {
 	}
 	http.SetCookie(w, &http.Cookie{Name: flowCookie, Path: auth.CallbackPath, MaxAge: -1})
 	q := r.URL.Query()
+	back := cameFrom(auth.FlowInvite(s.Secret, c.Value))
 	if q.Get("error") != "" {
-		s.fail(w, r, "/login", errors.New("the login provider refused"))
+		s.fail(w, r, back, errors.New("the login provider refused"))
 		return
 	}
 	u, err := auth.OIDCFinish(r.Context(), s.DB, s.Secret, c.Value, q.Get("state"), q.Get("code"), baseURL(r))
 	if err != nil {
-		s.fail(w, r, "/login", err)
+		s.fail(w, r, back, err)
 		return
 	}
 	s.signIn(w, r, u, "/")
@@ -164,7 +174,7 @@ func (s *Server) join(w http.ResponseWriter, r *http.Request, status int, proble
 		return
 	}
 	providers, _ := auth.Providers(s.DB, true)
-	s.renderStatus(w, r, status, "join", M{"For": u, "New": !u.HasPass, "Name": r.FormValue("name"), "Err": problem,
+	s.renderStatus(w, r, status, "join", M{"For": u, "Token": r.PathValue("token"), "New": !u.HasPass, "Name": r.FormValue("name"), "Err": problem,
 		"Providers": providers, "NoPassword": s.passwordOff(providers)})
 }
 

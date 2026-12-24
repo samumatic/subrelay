@@ -103,6 +103,7 @@ func (s *Server) Handler() (http.Handler, error) {
 	page("GET /avatar/{id}", s.avatar)
 	page("POST /logout", s.logout)
 	page("POST /channels", s.addChannel)
+	page("GET /channels", func(w http.ResponseWriter, r *http.Request) { http.Redirect(w, r, "/", http.StatusSeeOther) })
 	page("POST /channels/bulk", s.bulk)
 	page("GET /channels/{id}", s.channelPage)
 	page("POST /channels/{id}/groups", s.saveGroups)

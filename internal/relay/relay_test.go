@@ -402,20 +402,45 @@ func TestFiles(t *testing.T) {
 	}
 	want(t, "first file", e.list(), "a", "b")
 
-	// Followed here, handed out as a file, unfollowed in the app: the next file says so.
+	// Followed here, handed out as a file, and missing in the next one: unfollowed
+	// there, or never imported. SubRelay cannot know, so it asks with no tick.
 	e.change(Add, ch("d"))
 	chans, _ := e.Lib.Channels(e.user)
 	if err := e.Store.HandedOut(p, Items(chans)); err != nil {
 		t.Fatal(err)
 	}
 	r := upload(p, "a", "b", "e")
-	if len(r.Items) != 2 || r.Items[0].Op != Add || r.Items[1].Op != Remove || r.Items[1].ID != ch("d") || !r.Items[1].On {
+	if len(r.Items) != 2 || r.Items[0].Op != Add || r.Items[1].Op != Remove || r.Items[1].ID != ch("d") || r.Items[1].On || !r.Items[1].Offered {
 		t.Fatalf("%+v", r.Items)
 	}
-	if _, _, err := e.Accept(r, all(r), false); err != nil {
+	if _, _, err := e.Accept(r, map[int]bool{0: true, 1: true}, false); err != nil {
 		t.Fatal(err)
 	}
 	want(t, "second file", e.list(), "a", "b", "e")
+
+	// Left unticked, such a channel stays and is missing there again.
+	e.change(Add, ch("d"))
+	chans, _ = e.Lib.Channels(e.user)
+	e.Store.HandedOut(p, Items(chans))
+	r = upload(p, "a", "b", "e")
+	if len(r.Items) != 1 || r.Items[0].On || r.Doubtful {
+		t.Fatalf("%+v", r)
+	}
+	if _, _, err := e.Accept(r, nil, false); err != nil {
+		t.Fatal(err)
+	}
+	want(t, "kept", e.list(), "a", "b", "d", "e")
+	if k, _ := e.Store.Known(p.ID); k[ch("d")].Present {
+		t.Error("a file nobody imported still counts")
+	}
+	// Once an export has shown a channel, its absence is an unfollow.
+	e.Store.HandedOut(p, Items(chans))
+	e.Accept(upload(p, "a", "b", "d", "e"), nil, false)
+	if r = upload(p, "a", "b", "e"); len(r.Items) != 1 || !r.Items[0].On || r.Items[0].Offered {
+		t.Fatalf("%+v", r.Items)
+	}
+	e.Accept(r, all(r), false)
+	want(t, "unfollowed there", e.list(), "a", "b", "e")
 
 	// Handed out but never imported.
 	e.change(Add, ch("g"))

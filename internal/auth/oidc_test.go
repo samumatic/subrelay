@@ -89,7 +89,7 @@ func newIDP(t *testing.T) *idp {
 // login runs one full authorization-code flow and returns the result.
 func (p *idp) login(t *testing.T, env *oidcEnv, claims map[string]any) (*User, error) {
 	t.Helper()
-	redirect, cookie, err := OIDCStart(context.Background(), env.db, env.secret, env.providerID, "https://shelf.example")
+	redirect, cookie, err := OIDCStart(context.Background(), env.db, env.secret, env.providerID, env.invite, "https://shelf.example")
 	if err != nil {
 		t.Fatalf("start: %v", err)
 	}
@@ -107,6 +107,7 @@ type oidcEnv struct {
 	db         *sql.DB
 	secret     Secret
 	providerID string
+	invite     string
 }
 
 func TestOIDCLogin(t *testing.T) {
@@ -194,7 +195,7 @@ func TestOIDCRejectsForgedCallbacks(t *testing.T) {
 	providers, _ := Providers(d, true)
 	base := "https://shelf.example"
 	start := func() (cookie, state string) {
-		redirect, cookie, err := OIDCStart(context.Background(), d, secret, providers[0].ID, base)
+		redirect, cookie, err := OIDCStart(context.Background(), d, secret, providers[0].ID, "", base)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -224,7 +225,63 @@ func TestOIDCRejectsForgedCallbacks(t *testing.T) {
 	if n := UserCount(d); n != 0 {
 		t.Errorf("%d users created by rejected logins", n)
 	}
-	if _, _, err := OIDCStart(ctx, d, secret, "no-such-provider", base); err == nil {
+	if _, _, err := OIDCStart(ctx, d, secret, "no-such-provider", "", base); err == nil {
 		t.Error("unknown provider accepted")
+	}
+}
+
+func TestOIDCInvitation(t *testing.T) {
+	d := testDB(t)
+	p := newIDP(t)
+	secret, _ := LoadSecret(t.TempDir())
+	SaveProvider(d, secret, Provider{Name: "Fake", Issuer: p.srv.URL, ClientID: "client", Enabled: true}, "idp-secret")
+	providers, _ := Providers(d, true)
+	env := &oidcEnv{db: d, secret: secret, providerID: providers[0].ID}
+	invite := func(email, name string) (*User, string) {
+		u, err := CreateUser(d, email, name, "", false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := NewLink(d, secret, u.ID); err != nil {
+			t.Fatal(err)
+		}
+		tok, _ := OpenLink(d, secret, u.ID)
+		return u, tok
+	}
+
+	// The link is enough: the provider need not vouch for the address, or know the same one.
+	kim, tok := invite("kim@example.com", "")
+	env.invite = tok
+	got, err := p.login(t, env, map[string]any{"sub": "k", "email": "other@example.com", "email_verified": false, "name": "Kim"})
+	if err != nil || got.ID != kim.ID || got.Email != "kim@example.com" || got.Name != "Kim" {
+		t.Fatalf("joining: %+v, %v", got, err)
+	}
+	// It works once: a second person gets nowhere with it.
+	if got, err := p.login(t, env, map[string]any{"sub": "thief", "email": "thief@example.com", "email_verified": true}); err == nil {
+		t.Errorf("a used invitation let somebody in: %+v", got)
+	}
+	// Later sign-ins need no invitation.
+	env.invite = ""
+	if got, err := p.login(t, env, map[string]any{"sub": "k", "email_verified": false}); err != nil || got.ID != kim.ID {
+		t.Errorf("coming back: %+v, %v", got, err)
+	}
+
+	// Without the link, an unverified address still opens nothing.
+	lee, tok := invite("lee@example.com", "Lee")
+	if got, err := p.login(t, env, map[string]any{"sub": "l", "email": "lee@example.com", "email_verified": false}); err == nil {
+		t.Errorf("an unverified address opened an invited account: %+v", got)
+	}
+	// An invitation that ran out does not count.
+	d.Exec(`UPDATE signin_links SET expires_at = 1`)
+	env.invite = tok
+	if got, err := p.login(t, env, map[string]any{"sub": "l"}); err == nil {
+		t.Errorf("an old invitation worked: %+v", got)
+	}
+	// A link for a forgotten password does not tie the account to a provider.
+	SetPassword(d, lee.ID, "correct horse")
+	NewLink(d, secret, lee.ID)
+	env.invite, _ = OpenLink(d, secret, lee.ID)
+	if got, err := p.login(t, env, map[string]any{"sub": "l", "email": "x@example.com"}); err == nil {
+		t.Errorf("a password link was used for single sign-on: %+v", got)
 	}
 }

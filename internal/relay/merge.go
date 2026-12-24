@@ -11,6 +11,7 @@ import (
 type Known struct {
 	Groups  []string
 	Present bool // false: the place held it once and removed it
+	Offered bool // only in a file made for the place, and in none from it since
 }
 
 // Rules say which changes travel between the list and a place.

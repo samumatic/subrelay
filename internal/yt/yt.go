@@ -27,6 +27,9 @@ const (
 // ErrNotFound means YouTube answered 404: the channel or video is gone.
 var ErrNotFound = errors.New("not found on YouTube")
 
+// ErrNoChannel means the input is not an address that leads to a channel.
+var ErrNoChannel = errors.New("not a YouTube channel")
+
 // Client fetches from YouTube. BaseURL is overridable for tests.
 type Client struct {
 	HTTP    *http.Client
@@ -102,12 +105,12 @@ func channelPath(input string) (string, error) {
 	}
 	u, err := url.Parse(s)
 	if err != nil {
-		return "", fmt.Errorf("not a channel: %q", input)
+		return "", fmt.Errorf("%w: %q", ErrNoChannel, input)
 	}
 	host := strings.TrimPrefix(u.Hostname(), "www.")
 	host = strings.TrimPrefix(strings.TrimPrefix(host, "m."), "music.")
 	if host != "youtube.com" {
-		return "", fmt.Errorf("not a YouTube channel: %q", input)
+		return "", fmt.Errorf("%w: %q", ErrNoChannel, input)
 	}
 	parts := strings.Split(strings.Trim(u.EscapedPath(), "/"), "/")
 	switch {
@@ -118,7 +121,7 @@ func channelPath(input string) (string, error) {
 	case len(parts) >= 1 && reVanity.MatchString(parts[0]) && !youtubePages[parts[0]]:
 		return "/" + parts[0], nil // legacy custom URL, e.g. youtube.com/marquesbrownlee
 	}
-	return "", fmt.Errorf("not a YouTube channel: %q", input)
+	return "", fmt.Errorf("%w: %q", ErrNoChannel, input)
 }
 
 // videoURL returns the canonical address of a video link, "" for anything else.

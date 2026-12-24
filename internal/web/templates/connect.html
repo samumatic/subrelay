@@ -4,8 +4,8 @@
 {{with .Err}}<p class="note red sect" role="alert">{{.}}</p>{{end}}
 {{$id := .G.ID}}<form class="form sect" method="post" action="/connect/{{$id}}">
 {{if eq $id "tubeshelf"}}
-<label class="field"><span>Address</span><input type="text" inputmode="url" name="url" value="{{.URL}}" placeholder="https://tube.example.com" required autocapitalize="off" spellcheck="false" autofocus><small>The one you open TubeShelf with. An address inside your network works too.</small></label>
-<label class="field"><span>API key</span><input type="password" name="key" required autocomplete="off"><small>In TubeShelf: Settings, API keys, Create key.</small></label>
+<label class="field"><span>Address</span><input type="text" inputmode="url" name="url" value="{{.URL}}" placeholder="https://tube.example.com" required autocapitalize="off" spellcheck="false" autofocus><small>The one you open TubeShelf with. An address inside your network works too, like <b>192.168.1.5:3000</b>.</small></label>
+<label class="field"><span>API key</span><input type="password" name="key" value="{{.Key}}" required autocomplete="off"><small>In TubeShelf: Settings, API keys, Create key.</small></label>
 <div><button class="btn main">Connect</button></div>
 {{else if eq $id "invidious"}}
 <label class="field"><span>Address of the server</span><input type="text" inputmode="url" name="url" value="{{.URL}}" placeholder="https://invidious.example.com" required autocapitalize="off" spellcheck="false" autofocus><small>The Invidious server your account is on.</small></label>

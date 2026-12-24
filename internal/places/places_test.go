@@ -108,7 +108,8 @@ func TestAddresses(t *testing.T) {
 			t.Errorf("%s: wrong without strict", ip)
 		}
 	}
-	for in, want := range map[string]string{"tube.example.org/": "https://tube.example.org", "http://10.0.0.5:3000": "http://10.0.0.5:3000", "https://u:p@x.org/sub/?q#f": "https://x.org/sub", "ftp://x": "", " ": ""} {
+	for in, want := range map[string]string{"tube.example.org/": "https://tube.example.org", "http://10.0.0.5:3000": "http://10.0.0.5:3000", "https://u:p@x.org/sub/?q#f": "https://x.org/sub", "ftp://x": "", " ": "",
+		"192.168.1.5:3000": "http://192.168.1.5:3000", "tubeshelf:3000/": "http://tubeshelf:3000", "10.0.0.5:8443": "https://10.0.0.5:8443", "8.8.8.8": "https://8.8.8.8"} {
 		if got, _ := CleanURL(in); got != want {
 			t.Errorf("%q: %q", in, got)
 		}

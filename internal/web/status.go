@@ -228,6 +228,13 @@ func headline(n int, views []*PlaceView) Headline {
 		}
 	}
 	h := Headline{Title: count(n, "channel")}
+	if n == 0 {
+		for _, v := range views {
+			if v.Kind.Live && v.Direction != "out" && v.LastAt == 0 && v.LastError == "" && (v.State == "go" || v.State == "busy") {
+				return Headline{Title: "Getting your channels", Sub: "SubRelay is reading them from " + v.Name + "."}
+			}
+		}
+	}
 	switch {
 	case len(views) == 0:
 		h.Sub = "They are only kept here so far. Connect the apps you watch in, and SubRelay keeps them all the same."

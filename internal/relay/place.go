@@ -136,7 +136,7 @@ func (s *Store) Delete(userID, id string) error {
 
 // Known reads what a place held after the last sync.
 func (s *Store) Known(placeID string) (map[string]Known, error) {
-	rows, err := s.DB.Query(`SELECT channel_id, groups, present FROM place_channels WHERE place_id = ?`, placeID)
+	rows, err := s.DB.Query(`SELECT channel_id, groups, present, batch > 0 FROM place_channels WHERE place_id = ?`, placeID)
 	if err != nil {
 		return nil, err
 	}
@@ -145,7 +145,7 @@ func (s *Store) Known(placeID string) (map[string]Known, error) {
 	for rows.Next() {
 		var id, groups string
 		var k Known
-		if err := rows.Scan(&id, &groups, &k.Present); err != nil {
+		if err := rows.Scan(&id, &groups, &k.Present, &k.Offered); err != nil {
 			return nil, err
 		}
 		json.Unmarshal([]byte(groups), &k.Groups)

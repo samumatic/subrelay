@@ -59,9 +59,10 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request) {
 	type row struct {
 		relay.Channel
 		Cells []Cell
-		Late  bool
+		Hide  bool // the search does not match it
 	}
 	var rows []row
+	shown := 0
 	for _, c := range chans {
 		isLate := behind(c)
 		if isLate {
@@ -70,15 +71,19 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request) {
 		if len(c.Groups) == 0 {
 			loose++
 		}
-		if show == "none" && len(c.Groups) > 0 || show == "behind" && !isLate || group != "" && !hasGroup(c, group) ||
-			q != "" && !strings.Contains(strings.ToLower(c.Title+" "+strings.Join(c.Groups, " ")), strings.ToLower(q)) {
+		if show == "none" && len(c.Groups) > 0 || show == "behind" && !isLate || group != "" && !hasGroup(c, group) {
 			continue
+		}
+		// Hidden, not left out: app.js searches these rows when the words change.
+		hide := q != "" && !strings.Contains(strings.ToLower(c.Title+" "+strings.Join(c.Groups, " ")), strings.ToLower(q))
+		if !hide {
+			shown++
 		}
 		cells := make([]Cell, len(views))
 		for i, v := range views {
 			cells[i] = v.Cells[c.ID]
 		}
-		rows = append(rows, row{c, cells, isLate})
+		rows = append(rows, row{c, cells, hide})
 	}
 	for _, g := range groups {
 		tabs = append(tabs, GroupTab{g.Name, "/?group=" + url.QueryEscape(g.Name), g.Count, strings.EqualFold(g.Name, group)})
@@ -86,7 +91,7 @@ func (s *Server) boardPage(w http.ResponseWriter, r *http.Request) {
 	if len(groups) > 0 && loose > 0 {
 		tabs = append(tabs, GroupTab{"No group", "/?show=none", loose, show == "none"})
 	}
-	s.render(w, r, "board", M{"Total": len(chans), "Rows": rows, "Views": views, "Head": headline(len(chans), views), "Tabs": tabs,
+	s.render(w, r, "board", M{"Total": len(chans), "Rows": rows, "Shown": shown, "Part": group != "" || show != "", "Views": views, "Head": headline(len(chans), views), "Tabs": tabs,
 		"Groups": groups, "Group": group, "Q": q, "Late": late, "Behind": show == "behind", "Kinds": offers(views)})
 }
 
@@ -124,6 +129,8 @@ func (s *Server) resolve(ctx context.Context, q string) (*yt.Channel, error) {
 	switch {
 	case errors.Is(err, yt.ErrNotFound):
 		return nil, errors.New("YouTube knows no channel at that address")
+	case errors.Is(err, yt.ErrNoChannel):
+		return nil, errors.New("that does not lead to a channel; use the link of a channel or of one of its videos")
 	case errors.Is(err, context.DeadlineExceeded):
 		return nil, errors.New("YouTube did not answer in time; try again")
 	case err != nil:
@@ -147,7 +154,7 @@ func (s *Server) addChannel(w http.ResponseWriter, r *http.Request) {
 	}
 	ch, err := s.resolve(r.Context(), q)
 	if err != nil {
-		s.fail(w, r, "/", err)
+		s.renderStatus(w, r, http.StatusUnprocessableEntity, "add", M{"Q": q, "Err": err}) // what was typed stays in the field
 		return
 	}
 	done, err := s.Lib.Apply(u.ID, relay.You, "", []relay.Change{{Op: relay.Add, ID: ch.ID, Title: ch.Title, Avatar: ch.Thumbnail}})

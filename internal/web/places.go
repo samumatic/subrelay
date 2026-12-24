@@ -184,6 +184,9 @@ func (s *Server) newServer(w http.ResponseWriter, r *http.Request, g Guide, p *r
 	}
 	if err := s.try(r.Context(), p); err != nil {
 		again["Err"] = connectError(err)
+		if !errors.Is(err, places.ErrAuth) { // the address was wrong: do not ask for the key again
+			again["Key"] = p.Config.Key
+		}
 		s.connectForm(w, r, g, again)
 		return
 	}

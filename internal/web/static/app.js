@@ -25,7 +25,10 @@ function filter() {
     if (!tr.hidden) shown++;
   }
   const none = $("#none");
-  if (none) none.hidden = shown > 0;
+  if (none) {
+    none.hidden = shown > 0;
+    for (const a of $$("[data-find]", none)) a.href = a.dataset.find + encodeURIComponent(omni.value.trim());
+  }
 }
 omni?.addEventListener("input", filter);
 omni?.form.addEventListener("submit", e => {
@@ -49,20 +52,30 @@ function bulk() {
   bar.classList.toggle("on", on.length > 0);
   if (on.length) $("#flash")?.remove();
   $("b", bar).textContent = on.length + " selected";
+  const left = shown().filter(x => !x.checked).length;
+  $("#all", bar).hidden = left === 0;
+  $("#all", bar).textContent = `Select all ${shown().length}`;
 }
-let last;
+const shown = () => $$(".board tbody tr:not([hidden]) .pick input");
+let last, shift = false;
+// With shift, a browser marks text instead of ticking the box behind a label,
+// and the click it passes on to the box does not say that shift was held.
+main.addEventListener("mousedown", e => { if (e.shiftKey && e.target.closest(".pick")) e.preventDefault(); });
 main.addEventListener("click", e => {
   const box = e.target.closest(".pick input");
+  if (!box && e.target.closest(".pick")) shift = e.shiftKey;
   if (box) { // shift selects everything in between
-    const all = $$(".board tbody tr:not([hidden]) .pick input");
-    if (e.shiftKey && last && all.includes(last)) {
+    const all = shown();
+    if ((e.shiftKey || shift) && last && all.includes(last)) {
       const [a, b] = [all.indexOf(last), all.indexOf(box)].sort((x, y) => x - y);
       all.slice(a, b + 1).forEach(x => { x.checked = box.checked; });
     }
     last = box;
+    shift = false;
     bulk();
   }
   if (e.target.closest("#select")) main.classList.toggle("picking");
+  if (e.target.closest("#all")) { shown().forEach(x => { x.checked = true; }); bulk(); }
   if (e.target.closest("#unselect")) { $$(".pick input:checked").forEach(x => { x.checked = false; }); main.classList.remove("picking"); bulk(); }
 });
 
@@ -160,7 +173,7 @@ function tally() {
   const go = $("#apply");
   if (!go) return;
   const n = $$("#review input[name=on]:checked").length;
-  go.textContent = n === 0 ? "Change nothing" : go.form.dataset.adds ? `Follow ${n} channel${n === 1 ? "" : "s"}` : n === 1 ? "Make 1 change" : `Make ${n} changes`;
+  go.textContent = n === 0 ? go.form.dataset.none ?? "Change nothing" : go.form.dataset.adds ? `Follow ${n} channel${n === 1 ? "" : "s"}` : n === 1 ? "Make 1 change" : `Make ${n} changes`;
 }
 tally();
 

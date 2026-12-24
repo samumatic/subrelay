@@ -267,13 +267,18 @@ func (s *Server) reviewPage(w http.ResponseWriter, r *http.Request) {
 		N int
 	}
 	parts := map[relay.Op][]line{}
+	var offered []line
 	for i, p := range rv.Items {
 		if p.Title == "" {
 			p.Title = p.ID
 		}
+		if p.Offered {
+			offered = append(offered, line{p, i})
+			continue
+		}
 		parts[p.Op] = append(parts[p.Op], line{p, i})
 	}
-	data := M{"R": rv, "Adds": parts[relay.Add], "Removes": parts[relay.Remove], "Groups": append(parts[relay.GroupAdd], parts[relay.GroupDrop]...), "Held": len(rv.Held)}
+	data := M{"R": rv, "Offered": offered, "Sure": len(rv.Items) - len(offered), "Adds": parts[relay.Add], "Removes": parts[relay.Remove], "Groups": append(parts[relay.GroupAdd], parts[relay.GroupDrop]...), "Held": len(rv.Held)}
 	name := ""
 	if rv.PlaceID != "" {
 		p, err := s.Store.Place(rv.UserID, rv.PlaceID)

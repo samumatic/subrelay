@@ -792,3 +792,58 @@ func TestSmallHelpers(t *testing.T) {
 		t.Error(a, b, c)
 	}
 }
+
+func TestFindAndAdd(t *testing.T) {
+	e := newEnv(t)
+	a := e.person("a@x.org", true)
+	a.follow(id("a"), id("b"))
+
+	// The rows a search hides are still there, for the next words typed.
+	_, _, body := a.get("/?q=aa")
+	has(t, "search", body, `data-t="Channel aa ">`, `data-t="Channel bb " hidden>`, `id="none" hidden>`)
+	_, _, body = a.get("/?q=no+such")
+	has(t, "nothing found", body, `id="none"><p>You follow no channel`, "search_query=no%20such")
+	_, _, body = a.get("/?show=behind&q=aa")
+	has(t, "nothing on this tab", body, "Look in the whole list")
+
+	// A link that leads nowhere stays in the field.
+	for q, why := range map[string]string{"@nobody": "YouTube knows no channel at that address.", "https://www.youtube.com/playlist?list=PL1": "That does not lead to a channel"} {
+		_, body = a.post("/channels", url.Values{"q": {q}})
+		has(t, q, body, "That did not work", why, `value="`+q+`" placeholder`)
+	}
+	if at, _, _ := a.get("/channels"); at != "/" {
+		t.Errorf("reloading after adding ends at %s", at)
+	}
+	a.want("after bad links", id("a"), id("b"))
+}
+
+func TestFileNobodyImported(t *testing.T) {
+	e := newEnv(t)
+	a := e.person("a@x.org", true)
+	at, _ := a.send("/files", "np.json", newPipe(id("a"), id("b")))
+	a.post(at, url.Values{"do": {"apply"}, "on": {"0", "1"}, "remember": {"1"}})
+	ps, _ := e.s.Store.Places(a.id)
+	a.follow(id("c"))
+	a.get("/files/newpipe?place=" + ps[0].ID)
+	at, body := a.send("/files", "np.json", newPipe(id("a"), id("b")))
+	has(t, "review", body, "NewPipe does not have 1 channel<", "If you did not import that file", `name="on" value="0"><`)
+	a.post(at, url.Values{"do": {"apply"}})
+	a.want("nothing ticked", id("a"), id("b"), id("c"))
+	_, _, body = a.get("/")
+	has(t, "missing again", body, "1 behind")
+}
+
+func TestFirstSyncHeadline(t *testing.T) {
+	e := newEnv(t)
+	a := e.person("a@x.org", true)
+	k, _ := places.KindOf("tubeshelf")
+	if err := e.s.Store.Add(&relay.Place{UserID: a.id, Kind: k, Name: "TubeShelf", Config: places.Config{URL: "http://127.0.0.1:1"}}); err != nil {
+		t.Fatal(err)
+	}
+	_, _, body := a.get("/")
+	has(t, "before the first sync", body, "Getting your channels", "reading them from TubeShelf")
+
+	// A wrong address keeps the key that was typed; a refused key goes.
+	_, body = a.post("/connect/tubeshelf", url.Values{"url": {"127.0.0.1:1"}, "key": {"typed-key"}})
+	has(t, "wrong address", body, "not running at that address", `value="typed-key"`)
+}

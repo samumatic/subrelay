@@ -1,6 +1,7 @@
 package relay
 
 import (
+	"cmp"
 	"database/sql"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,18 @@ import (
 type Proposal struct {
 	Change
 	On bool `json:"on"`
+	// Offered marks a removal of a channel that the place only had from a file
+	// SubRelay made. Maybe nobody imported that file, so it starts unticked.
+	Offered bool `json:"offered,omitempty"`
+}
+
+// byTitle sorts proposals the way the list is sorted, each kind of change apart.
+func byTitle(ps []Proposal) {
+	order := []Op{Add, Remove, GroupAdd, GroupDrop}
+	slices.SortStableFunc(ps, func(a, b Proposal) int {
+		return cmp.Or(cmp.Compare(slices.Index(order, a.Op), slices.Index(order, b.Op)),
+			cmp.Compare(strings.ToLower(cmp.Or(a.Title, a.ID)), strings.ToLower(cmp.Or(b.Title, b.ID))))
+	})
 }
 
 // Review is a set of changes a person decides on: what an uploaded file would
@@ -47,21 +60,23 @@ func proposals(p Plan, local map[string]Channel, remote map[string]formats.Item,
 	var out []Proposal
 	for _, id := range p.Add {
 		it := remote[id]
-		out = append(out, Proposal{Change{Op: Add, ID: id, Title: it.Title, Groups: it.Groups}, true})
+		out = append(out, Proposal{Change: Change{Op: Add, ID: id, Title: it.Title, Groups: it.Groups}, On: true})
 	}
 	for _, id := range p.Remove {
-		out = append(out, Proposal{Change{Op: Remove, ID: id, Title: local[id].Title}, removeOn})
+		offered := known[id].Offered
+		out = append(out, Proposal{Change: Change{Op: Remove, ID: id, Title: local[id].Title}, On: removeOn && !offered, Offered: offered})
 	}
 	for _, id := range slices.Sorted(maps.Keys(p.GroupAdd)) {
 		for _, g := range p.GroupAdd[id] {
-			out = append(out, Proposal{Change{Op: GroupAdd, ID: id, Title: local[id].Title, Group: g}, true})
+			out = append(out, Proposal{Change: Change{Op: GroupAdd, ID: id, Title: local[id].Title, Group: g}, On: true})
 		}
 	}
 	for _, id := range slices.Sorted(maps.Keys(p.GroupDrop)) {
 		for _, g := range p.GroupDrop[id] {
-			out = append(out, Proposal{Change{Op: GroupDrop, ID: id, Title: local[id].Title, Group: g}, true})
+			out = append(out, Proposal{Change: Change{Op: GroupDrop, ID: id, Title: local[id].Title, Group: g}, On: true})
 		}
 	}
+	byTitle(out)
 	return out
 }
 
@@ -94,7 +109,9 @@ func (s *Syncer) Upload(userID string, place *Place, name string, f formats.File
 		placeID = place.ID
 	}
 	plan := Merge(known, asSet(chans), remoteSet, rules)
-	doubtful := plan.TooMuch(known, len(remote))
+	sure := plan
+	sure.Remove = slices.DeleteFunc(slices.Clone(plan.Remove), func(id string) bool { return known[id].Offered })
+	doubtful := sure.TooMuch(known, len(remote))
 	body, err := json.Marshal(reviewBody{proposals(plan, local, remote, known, !doubtful), slices.Collect(maps.Values(remote)), doubtful})
 	if err != nil {
 		return "", err
@@ -236,8 +253,9 @@ func gone(known map[string]Known, held map[string]formats.Item, list map[string]
 func (s *Syncer) hold(p *Place, plan Plan, local map[string]Channel) error {
 	var items []Proposal
 	for _, id := range plan.Remove {
-		items = append(items, Proposal{Change{Op: Remove, ID: id, Title: local[id].Title}, false})
+		items = append(items, Proposal{Change: Change{Op: Remove, ID: id, Title: local[id].Title}})
 	}
+	byTitle(items)
 	body, err := json.Marshal(reviewBody{Items: items, Doubtful: true})
 	if err != nil {
 		return err

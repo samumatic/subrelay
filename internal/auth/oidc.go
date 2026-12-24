@@ -137,6 +137,7 @@ type flow struct {
 	Nonce    string `json:"n"`
 	Verifier string `json:"v"`
 	Expires  int64  `json:"e"`
+	Invite   string `json:"i,omitempty"` // token of the invitation it began at
 }
 
 func (p *Provider) config(ctx context.Context, s Secret, baseURL string) (*oidc.Provider, *oauth2.Config, error) {
@@ -158,8 +159,9 @@ func (p *Provider) config(ctx context.Context, s Secret, baseURL string) (*oidc.
 }
 
 // OIDCStart returns the provider URL to redirect to and the sealed cookie
-// value that OIDCFinish needs back.
-func OIDCStart(ctx context.Context, d *sql.DB, s Secret, providerID, baseURL string) (redirect, cookie string, err error) {
+// value that OIDCFinish needs back. invite is the token of the invitation the
+// person came from, or "".
+func OIDCStart(ctx context.Context, d *sql.DB, s Secret, providerID, invite, baseURL string) (redirect, cookie string, err error) {
 	ctx, cancel := providerContext(ctx)
 	defer cancel()
 	p, err := providerByID(d, providerID)
@@ -171,9 +173,18 @@ func OIDCStart(ctx context.Context, d *sql.DB, s Secret, providerID, baseURL str
 		return "", "", err
 	}
 	f := flow{Provider: p.ID, State: NewToken(), Nonce: NewToken(), Verifier: oauth2.GenerateVerifier(),
-		Expires: time.Now().Add(10 * time.Minute).Unix()}
+		Expires: time.Now().Add(10 * time.Minute).Unix(), Invite: invite}
 	raw, _ := json.Marshal(f)
 	return cfg.AuthCodeURL(f.State, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)), s.Seal(string(raw)), nil
+}
+
+// FlowInvite is the token of the invitation a login attempt began at, or "".
+func FlowInvite(s Secret, cookie string) string {
+	var f flow
+	if raw, err := s.Open(cookie); err == nil {
+		json.Unmarshal([]byte(raw), &f)
+	}
+	return f.Invite
 }
 
 // OIDCFinish validates the callback and returns the matching local user,
@@ -231,7 +242,7 @@ func OIDCFinish(ctx context.Context, d *sql.DB, s Secret, cookie, state, code, b
 	verified := claims["email_verified"] == true || claims["email_verified"] == "true"
 	name, _ := claims["name"].(string)
 	admin := p.AdminGroup != "" && hasGroup(claims[p.GroupClaim], p.AdminGroup)
-	return oidcUser(d, p, idTok.Subject, email, name, admin, verified)
+	return oidcUser(d, p, idTok.Subject, email, name, f.Invite, admin, verified)
 }
 
 func hasGroup(claim any, want string) bool {
@@ -248,7 +259,7 @@ func hasGroup(claim any, want string) bool {
 	return false
 }
 
-func oidcUser(d *sql.DB, p *Provider, subject, email, name string, admin, verified bool) (*User, error) {
+func oidcUser(d *sql.DB, p *Provider, subject, email, name, invite string, admin, verified bool) (*User, error) {
 	// Admin follows the group only when a group mapping is configured.
 	sync := func(id string) (*User, error) {
 		var disabled bool
@@ -270,6 +281,14 @@ func oidcUser(d *sql.DB, p *Provider, subject, email, name string, admin, verifi
 	if d.QueryRow(`SELECT id FROM users WHERE rtrim(oidc_issuer, '/') = rtrim(?, '/') AND oidc_subject = ?`, p.Issuer, subject).Scan(&id) == nil {
 		return sync(id)
 	}
+	// An invitation opens the account it was made for, whatever address the
+	// provider has: its link alone would do too, with a new password.
+	if u, err := LinkUser(d, invite); err == nil && !u.HasPass {
+		if err := joinWith(d, invite, u.ID, p.Issuer, subject, shorten(name)); err != nil {
+			return nil, err
+		}
+		return sync(u.ID)
+	}
 	if email == "" {
 		return nil, errors.New("the login provider did not share a verified email address")
 	}
@@ -285,17 +304,47 @@ func oidcUser(d *sql.DB, p *Provider, subject, email, name string, admin, verifi
 	if !p.AutoProvision {
 		return nil, errors.New("no account exists for " + email + "; ask an admin to create one")
 	}
-	// A long name from the provider is shortened rather than refusing the login.
-	for len(name) > 80 {
-		_, size := utf8.DecodeLastRuneInString(name)
-		name = name[:len(name)-size]
-	}
-	u, err := CreateUser(d, email, name, "", admin)
+	u, err := CreateUser(d, email, shorten(name), "", admin)
 	if err != nil {
 		return nil, err
 	}
 	d.Exec(`UPDATE users SET oidc_issuer = ?, oidc_subject = ? WHERE id = ?`, p.Issuer, subject, u.ID)
 	return u, nil
+}
+
+// shorten cuts a long name from the provider rather than refusing the login.
+func shorten(name string) string {
+	for len(name) > 80 {
+		_, size := utf8.DecodeLastRuneInString(name)
+		name = name[:len(name)-size]
+	}
+	return name
+}
+
+// joinWith uses an invitation up and ties its account to a provider's.
+func joinWith(d *sql.DB, invite, userID, issuer, subject, name string) error {
+	tx, err := d.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	// Deleting comes first: of two people who use the link at once, one wins.
+	res, err := tx.Exec(`DELETE FROM signin_links WHERE token_hash = ? AND user_id = ?`, HashToken(invite), userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrLinkGone
+	}
+	res, err = tx.Exec(`UPDATE users SET oidc_issuer = ?, oidc_subject = ?, name = CASE name WHEN '' THEN ? ELSE name END
+		WHERE id = ? AND oidc_subject IS NULL`, issuer, subject, name, userID)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return ErrLinkGone
+	}
+	return tx.Commit()
 }
 
 // providerContext bounds every call to the login provider, so one that accepts
