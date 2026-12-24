@@ -1,0 +1,18 @@
+{{define "title"}}Settings · SubRelay{{end}}
+{{define "main"}}<div class="sheet"><a class="crumb" href="/settings">{{icon "left"}}Settings</a><button class="iconbtn close" type="button" aria-label="Close">{{icon "x"}}</button>
+{{if eq .Form "profile"}}<h1>Name and email</h1>{{template "problem" .}}
+<form class="form" method="post" action="/settings/profile" data-part><label class="field"><span>Name</span><input type="text" name="name" value="{{.Name}}" maxlength="80" autocomplete="name"></label>
+<label class="field"><span>Email</span><input type="email" name="email" value="{{.Email}}" autocomplete="username" required><small>Only for signing in. SubRelay sends no mail.</small></label>
+{{if .User.HasPass}}<label class="field"><span>Current password</span><input type="password" name="current" autocomplete="current-password"><small>Only needed for a new email address.</small></label>{{end}}
+<div><button class="btn main">Save</button></div></form>
+{{else if eq .Form "password"}}<h1>{{if .User.HasPass}}Change your password{{else}}Set a password{{end}}</h1>{{template "problem" .}}
+<form class="form" method="post" action="/settings/password" data-part><input type="hidden" name="username" value="{{.User.Email}}" autocomplete="username">
+{{if .User.HasPass}}<label class="field"><span>Current password</span><input type="password" name="current" autocomplete="current-password" required></label>{{end}}
+<label class="field"><span>New password</span><input type="password" name="new" autocomplete="new-password" minlength="8" maxlength="72" required><small>At least 8 characters. Your other devices will be signed out.</small></label>
+<div><button class="btn main">Save</button></div></form>
+{{else if eq .Form "key"}}<h1>Make an API key</h1><p class="mut">You see the key once, on the next page.</p>
+<form class="form" method="post" action="/settings/keys" data-part><label class="field"><span>What is it for?</span><input type="text" name="name" placeholder="Home Assistant" maxlength="80" required></label>
+<div><button class="btn main">Make the key</button></div></form>
+{{else}}<h1>Delete your account?</h1><p class="mut">Your list, places and history go. This cannot be undone. You can <a href="/files/json" download>download your list</a> first.</p>{{template "problem" .}}
+<form class="form" method="post" action="/settings/delete" data-part><label class="field"><span>Your email address, to confirm</span><input type="email" name="email" autocomplete="off" required></label>
+<div><button class="btn danger">Delete the account</button></div></form>{{end}}</div>{{end}}

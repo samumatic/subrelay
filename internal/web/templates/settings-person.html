@@ -1,0 +1,17 @@
+{{define "title"}}{{.M.Title}} · SubRelay{{end}}
+{{define "main"}}{{$to := print "/settings/people/" .M.ID}}<div class="sheet"><a class="crumb" href="/settings/people">{{icon "left"}}People</a><button class="iconbtn close" type="button" aria-label="Close">{{icon "x"}}</button>
+<div class="who"><span class="pic big h{{hue .M.ID}}" aria-hidden="true">{{mono .M.Title}}</span><div class="grow"><h1>{{.M.Title}}</h1><p><span class="lamp {{.M.Lamp}}"></span>{{.M.State}}</p>
+<p class="mut small">Account since {{.Since}}, {{n .M.Channels "channel"}}, {{n .M.Places "place"}}</p></div></div>
+{{if .Link}}<div class="fresh"><h3>{{if .M.Invited}}Send {{.M.Title}} this link{{else}}Link for a new password{{end}}</h3><p>It works once, until {{.Until}}. Whoever has it can open this account.</p><div class="linkbox"><input type="text" id="joinlink" value="{{.Link}}" readonly aria-label="Link"><button class="btn main" type="button" data-copy="joinlink" autofocus>{{icon "copy"}}Copy</button></div></div>{{end}}
+{{template "problem" .}}
+<form class="form" method="post" action="{{$to}}" data-part><div class="pair"><label class="field"><span>Name</span><input type="text" name="name" value="{{.Name}}" maxlength="80" autocomplete="off"></label>
+<label class="field"><span>Email</span><input type="email" name="email" value="{{.Email}}" autocomplete="off" required></label></div>
+{{template "roles" .}}<div><button class="btn{{if not .Link}} main{{end}}" name="do" value="save">Save</button></div></form>
+<div class="group"><h2>Signing in</h2><ul class="set">
+{{if .M.Invited}}{{if not .M.Off}}<li><span><b>Invitation</b><small>{{if .Link}}A new link ends the one above.{{else}}There is no link that still works.{{end}}</small></span><form method="post" action="{{$to}}" data-part><button class="btn" name="do" value="link">Make a new link</button></form></li>{{end}}
+{{else}}<li><span><b>{{.M.By}}</b><small>{{if .M.Off}}Does not work while they are locked out.{{else if .NoPassword}}Passwords are switched off on this server.{{else}}{{if .M.HasPass}}Forgotten? A link lets them choose a new one. The old one works until then.{{else}}With a link they can choose a password as well.{{end}}{{end}}</small></span>{{if not (or .NoPassword .M.Off)}}<form method="post" action="{{$to}}" data-part><button class="btn" name="do" value="link">{{if .Link}}Make a new link{{else}}Make a link{{end}}</button></form>{{end}}</li>
+{{if .Devices}}<li><span><b>Signed in on {{n .Devices "device"}}</b><small>Lost one? They sign in again on the others.</small></span><form method="post" action="{{$to}}"><button class="btn" name="do" value="signout">Sign out</button></form></li>{{end}}{{end}}</ul></div>
+<div class="group"><h2>Keeping out</h2><ul class="set">
+<li>{{if .M.Off}}<span><b>Locked out</b><small>Their list and places are still here, but nothing syncs.</small></span><form method="post" action="{{$to}}"><button class="btn main" name="do" value="resume">Let in again</button></form>
+{{else}}<span><b>Lock out</b><small>They cannot sign in, and their places stop syncing. Nothing is deleted.</small></span><form method="post" action="{{$to}}"><button class="btn" name="do" value="pause">Lock out</button></form>{{end}}</li>
+<li><span><b>Delete</b><small>Their list, places and history go too.</small></span><form method="post" action="{{$to}}"><button class="btn danger" name="do" value="delete" data-ask="Delete {{.M.Title}}?|{{.M.Email}}. Their list, places and history go too. This cannot be undone.">Delete</button></form></li></ul></div></div>{{end}}

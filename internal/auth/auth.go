@@ -24,8 +24,10 @@ import (
 const (
 	SessionTTL   = 90 * 24 * time.Hour
 	APIKeyPrefix = "srk_"
-	bcryptCost   = 12
 )
+
+// PasswordCost is the bcrypt cost of new passwords. Tests lower it.
+var PasswordCost = 12
 
 var (
 	ErrBadLogin   = errors.New("wrong email or password")
@@ -81,12 +83,12 @@ func HashPassword(pw string) (string, error) {
 	if len(pw) > 72 {
 		return "", errors.New("password must be at most 72 characters")
 	}
-	h, err := bcrypt.GenerateFromPassword([]byte(pw), bcryptCost)
+	h, err := bcrypt.GenerateFromPassword([]byte(pw), PasswordCost)
 	return string(h), err
 }
 
 var dummyHash = sync.OnceValue(func() []byte {
-	h, _ := bcrypt.GenerateFromPassword([]byte("subrelay"), bcryptCost)
+	h, _ := bcrypt.GenerateFromPassword([]byte("subrelay"), PasswordCost)
 	return h
 })
 
@@ -107,15 +109,14 @@ func UserCount(d *sql.DB) int {
 	return n
 }
 
-// CreateUser adds a local user. pw may be empty for OIDC-only users.
+// CreateUser adds a local user. pw may be empty for invited and OIDC-only users.
 func CreateUser(d *sql.DB, email, name, pw string, admin bool) (*User, error) {
-	email = strings.TrimSpace(email)
-	if !strings.Contains(email, "@") {
-		return nil, errors.New("enter a valid email address")
+	email, err := cleanEmail(email)
+	if err != nil {
+		return nil, err
 	}
-	// The same limit as the profile page; longer names break the users table.
-	if name = strings.TrimSpace(name); len(name) > 80 {
-		return nil, errors.New("name is too long")
+	if name, err = cleanName(name); err != nil {
+		return nil, err
 	}
 	var hash any
 	if pw != "" {
@@ -126,7 +127,7 @@ func CreateUser(d *sql.DB, email, name, pw string, admin bool) (*User, error) {
 		hash = h
 	}
 	u := &User{ID: NewID(), Email: email, Name: name, IsAdmin: admin, HasPass: pw != ""}
-	_, err := d.Exec(`INSERT INTO users (id, email, name, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
+	_, err = d.Exec(`INSERT INTO users (id, email, name, password_hash, is_admin, created_at) VALUES (?, ?, ?, ?, ?, ?)`,
 		u.ID, u.Email, u.Name, hash, admin, time.Now().Unix())
 	if err != nil {
 		if strings.Contains(err.Error(), "UNIQUE") {
@@ -169,7 +170,8 @@ func UserByID(d *sql.DB, id string) (*User, error) {
 	return scanUser(d.QueryRow(`SELECT `+userCols+` FROM users WHERE id = ?`, id))
 }
 
-// SetPassword replaces a user's password and signs out their other sessions.
+// SetPassword replaces a user's password, signs out their other sessions and
+// ends a link they may still have.
 func SetPassword(d *sql.DB, userID, pw string) error {
 	h, err := HashPassword(pw)
 	if err != nil {
@@ -178,8 +180,8 @@ func SetPassword(d *sql.DB, userID, pw string) error {
 	if _, err := d.Exec(`UPDATE users SET password_hash = ? WHERE id = ?`, h, userID); err != nil {
 		return err
 	}
-	_, err = d.Exec(`DELETE FROM sessions WHERE user_id = ?`, userID)
-	return err
+	d.Exec(`DELETE FROM signin_links WHERE user_id = ?`, userID)
+	return EndOtherSessions(d, userID, "")
 }
 
 // NewSession creates a session and returns its cookie token.

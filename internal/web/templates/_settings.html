@@ -1,0 +1,15 @@
+{{define "setnav"}}
+<div class="head flat"><h1>Settings</h1><form method="post" action="/logout"><button class="btn">{{icon "out"}}Sign out</button></form></div>
+{{if .User.IsAdmin}}<div class="tabs subnav"><nav aria-label="Settings">
+  <a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}>You</a>
+  <a href="/settings/people"{{if eq .Page "settings-people"}} aria-current="page"{{end}}>People</a>
+  <a href="/settings/instance"{{if eq .Page "settings-instance"}} aria-current="page"{{end}}>This server</a>
+</nav></div>{{end}}
+{{end}}
+
+{{define "problem"}}{{with .Err}}<p class="note red" role="alert">{{sentence .Error}}</p>{{end}}{{end}}
+
+{{define "roles"}}<div class="ways pair" role="radiogroup" aria-label="Role">
+  <label><input type="radio" name="role" value="member"{{if not .Admin}} checked{{end}}><span><b>Member</b><small>Has their own list and places.</small></span></label>
+  <label><input type="radio" name="role" value="admin"{{if .Admin}} checked{{end}}><span><b>Admin</b><small>Also looks after people and this server. Sees nobody's list.</small></span></label>
+</div>{{end}}

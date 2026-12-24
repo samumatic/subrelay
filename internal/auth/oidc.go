@@ -93,7 +93,12 @@ func CheckIssuer(ctx context.Context, issuer string) error {
 	return nil
 }
 
-// SaveProvider inserts or updates a provider. An empty plainSecret keeps the stored one.
+// NewProviderID is short, because people copy it as part of the redirect URI.
+func NewProviderID() string { return NewID()[:8] }
+
+// SaveProvider inserts or updates a provider. The id may be chosen before the
+// first save, because the redirect URI contains it. An empty plainSecret keeps
+// the stored one.
 func SaveProvider(d *sql.DB, s Secret, p Provider, plainSecret string) error {
 	p.Issuer = strings.TrimSpace(p.Issuer)
 	if p.Name == "" || p.Issuer == "" || p.ClientID == "" {
@@ -102,11 +107,15 @@ func SaveProvider(d *sql.DB, s Secret, p Provider, plainSecret string) error {
 	if p.Scopes == "" {
 		p.Scopes = "openid profile email"
 	}
-	if p.ID == "" {
+	var known int
+	d.QueryRow(`SELECT count(*) FROM oidc_providers WHERE id = ?`, p.ID).Scan(&known)
+	if known == 0 {
 		if plainSecret == "" {
 			return errors.New("client secret is required")
 		}
-		p.ID = NewID()[:8]
+		if p.ID == "" {
+			p.ID = NewProviderID()
+		}
 		_, err := d.Exec(`INSERT INTO oidc_providers (`+providerCols+`) VALUES (?,?,?,?,?,?,?,?,?,?)`,
 			p.ID, p.Name, p.Issuer, p.ClientID, s.Seal(plainSecret), p.Scopes, p.AutoProvision, p.GroupClaim, p.AdminGroup, p.Enabled)
 		return err
@@ -249,7 +258,8 @@ func oidcUser(d *sql.DB, p *Provider, subject, email, name string, admin, verifi
 		if p.AdminGroup != "" {
 			// Never demote the last admin: that would lock everyone out of the admin pages.
 			var others int
-			d.QueryRow(`SELECT count(*) FROM users WHERE is_admin = 1 AND id != ? AND disabled = 0`, id).Scan(&others)
+			d.QueryRow(`SELECT count(*) FROM users WHERE is_admin = 1 AND id != ? AND disabled = 0
+				AND (password_hash IS NOT NULL OR oidc_subject IS NOT NULL)`, id).Scan(&others)
 			if admin || others > 0 {
 				d.Exec(`UPDATE users SET is_admin = ? WHERE id = ?`, admin, id)
 			}
@@ -269,6 +279,7 @@ func oidcUser(d *sql.DB, p *Provider, subject, email, name string, admin, verifi
 			return nil, providerFailed(errors.New("oidc: not linking " + email + " to an existing account: email_verified is not true"))
 		}
 		d.Exec(`UPDATE users SET oidc_issuer = ?, oidc_subject = ? WHERE id = ?`, p.Issuer, subject, id)
+		d.Exec(`DELETE FROM signin_links WHERE user_id = ?`, id) // an invitation is used up now
 		return sync(id)
 	}
 	if !p.AutoProvision {

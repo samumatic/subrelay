@@ -1,0 +1,6 @@
+{{define "title"}}Invite somebody · SubRelay{{end}}
+{{define "main"}}<div class="sheet"><a class="crumb" href="/settings/people">{{icon "left"}}People</a><button class="iconbtn close" type="button" aria-label="Close">{{icon "x"}}</button>
+<h1>Invite somebody</h1><p class="mut">You get a link to send them. They choose their own password with it.</p>{{template "problem" .}}
+<form class="form" method="post" action="/settings/people" data-part><label class="field"><span>Email</span><input type="email" name="email" value="{{.Email}}" autocomplete="off" required><small>They sign in with it. SubRelay sends no mail.</small></label>
+<label class="field"><span>Name</span><input type="text" name="name" value="{{.Name}}" maxlength="80" autocomplete="off"><small>They can change it.</small></label>
+{{template "roles" .}}<div><button class="btn main">Make the link</button></div></form></div>{{end}}

@@ -23,6 +23,8 @@ import (
 	"github.com/samumatic/subrelay/internal/yt"
 )
 
+func init() { auth.PasswordCost = 4 } // bcrypt's lowest: these tests sign in a lot
+
 func id(s string) string { return "UC" + strings.Repeat(s, 22) }
 
 type env struct {
@@ -227,8 +229,8 @@ func TestEveryPageRenders(t *testing.T) {
 	a.post("/connect/newpipe", nil)
 	a.post("/connect/takeout", nil)
 	a.post("/connect/reader", nil)
-	pages := []string{"/", "/watched", "/?q=chan", "/?show=behind", "/?show=none", "/channels/" + id("a"), "/places", "/activity", "/settings", "/settings/keys",
-		"/settings/people", "/settings/instance", "/connect/youtube", "/connect/tubeshelf", "/connect/invidious", "/connect/freetube", "/connect/libretube"}
+	pages := []string{"/", "/watched", "/?q=chan", "/?show=behind", "/?show=none", "/channels/" + id("a"), "/places", "/activity", "/settings", "/settings/profile", "/settings/password", "/settings/keys", "/settings/delete",
+		"/settings/people", "/settings/people/new", "/settings/provider", "/settings/instance", "/connect/youtube", "/connect/tubeshelf", "/connect/invidious", "/connect/freetube", "/connect/libretube"}
 	ps, err := e.s.Store.Places(a.id)
 	if err != nil || len(ps) != 3 {
 		t.Fatalf("%d places, %v", len(ps), err)
@@ -577,7 +579,7 @@ func TestPasswordChangeEndsOtherSessions(t *testing.T) {
 	jar, _ := cookiejar.New(nil)
 	second := &person{env: e, c: &http.Client{Jar: jar}, id: a.id}
 	second.post("/login", url.Values{"email": {"a@x.org"}, "password": {"long enough 1"}})
-	if at, _ := a.post("/settings/password", url.Values{"current": {"wrong"}, "new": {"even longer 2"}}); at != "/settings" {
+	if at, _ := a.post("/settings/password", url.Values{"current": {"wrong"}, "new": {"even longer 2"}}); at != "/settings/password" {
 		t.Errorf("ended at %s", at)
 	}
 	if at, _, _ := second.get("/settings"); at != "/settings" {
@@ -589,6 +591,189 @@ func TestPasswordChangeEndsOtherSessions(t *testing.T) {
 	}
 	if at, _, _ := second.get("/settings"); !strings.HasPrefix(at, "/login") {
 		t.Error("the other device is still signed in")
+	}
+}
+
+var joinLink = regexp.MustCompile(`value="http[^"]*(/join/[^"]+)"`)
+
+// link opens a person's panel and returns the path of the link in it, or "".
+func (p *person) link(of string) string {
+	p.t.Helper()
+	_, _, body := p.get("/settings/people/" + of)
+	if m := joinLink.FindStringSubmatch(body); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+func (e *env) idOf(email string) (id string) {
+	e.t.Helper()
+	if err := e.s.DB.QueryRow(`SELECT id FROM users WHERE email = ?`, email).Scan(&id); err != nil {
+		e.t.Fatal(email, err)
+	}
+	return id
+}
+
+func TestInvitation(t *testing.T) {
+	e := newEnv(t)
+	boss := e.person("boss@example.com", true)
+	if _, body := boss.post("/settings/people", url.Values{"email": {"BOSS@example.com"}, "name": {"Typed"}}); !strings.Contains(body, "already registered") || !strings.Contains(body, `value="Typed"`) {
+		t.Fatal("a taken address must keep the form as it was typed")
+	}
+	at, _ := boss.post("/settings/people", url.Values{"email": {"new@example.com"}, "name": {"New"}})
+	id := e.idOf("new@example.com")
+	if at != "/settings/people?show="+id {
+		t.Fatal("after inviting:", at)
+	}
+	first := boss.link(id)
+	boss.post("/settings/people/"+id, url.Values{"do": {"link"}})
+	link := boss.link(id)
+	if first == "" || link == "" || first == link {
+		t.Fatalf("links %q, then %q", first, link)
+	}
+
+	guest := e.person("", false)
+	if _, status, _ := guest.get(first); status != 404 {
+		t.Error("a replaced link still opens:", status)
+	}
+	if _, body := boss.post(link, url.Values{"password": {"long enough 2"}}); !strings.Contains(body, "This link is for new@example.com") {
+		t.Error("somebody who is signed in must not use up the link")
+	}
+	if _, body := guest.post(link, url.Values{"password": {"short"}}); !strings.Contains(body, "at least 8") {
+		t.Error("a short password went through")
+	}
+	if at, _ := guest.post(link, url.Values{"name": {"Newt"}, "password": {"long enough 2"}}); at != "/" {
+		t.Fatal("joining ended at", at)
+	}
+	if _, _, body := guest.get("/settings"); !strings.Contains(body, "Newt") || strings.Contains(body, "/settings/people") {
+		t.Error("a member sees their name, and no admin pages")
+	}
+	if _, status, _ := e.person("", false).get(link); status != 404 {
+		t.Error("the link works twice:", status)
+	}
+}
+
+func TestLinkForAForgottenPassword(t *testing.T) {
+	e := newEnv(t)
+	boss, jo := e.person("boss@example.com", true), e.person("jo@example.com", false)
+	boss.post("/settings/people/"+jo.id, url.Values{"do": {"link"}})
+	link := boss.link(jo.id)
+	if at, _, _ := jo.get("/settings"); at != "/settings" {
+		t.Fatal("making a link must not sign them out")
+	}
+
+	// Neither a locked out person nor an old link gets in.
+	boss.post("/settings/people/"+jo.id, url.Values{"do": {"pause"}})
+	if _, status, _ := e.person("", false).get(link); status != 404 {
+		t.Error("the link of somebody locked out works:", status)
+	}
+	boss.post("/settings/people/"+jo.id, url.Values{"do": {"resume"}})
+	e.s.DB.Exec(`UPDATE signin_links SET expires_at = 1`)
+	if _, status, _ := e.person("", false).get(link); status != 404 {
+		t.Error("an old link works:", status)
+	}
+
+	boss.post("/settings/people/"+jo.id, url.Values{"do": {"link"}})
+	link = boss.link(jo.id)
+	if at, _ := e.person("", false).post(link, url.Values{"password": {"long enough 3"}}); at != "/" {
+		t.Fatal("ended at", at)
+	}
+	if at, _, _ := jo.get("/settings"); !strings.HasPrefix(at, "/login") {
+		t.Error("the old session survived a new password:", at)
+	}
+}
+
+func TestAdminsCannotLockThemselvesOut(t *testing.T) {
+	e := newEnv(t)
+	boss, jo := e.person("boss@example.com", true), e.person("jo@example.com", false)
+	admins := func() (n int) {
+		e.s.DB.QueryRow(`SELECT count(*) FROM users WHERE is_admin = 1 AND disabled = 0`).Scan(&n)
+		return n
+	}
+	for _, do := range []string{"pause", "delete", "save"} {
+		boss.post("/settings/people/"+boss.id, url.Values{"do": {do}, "email": {"boss@example.com"}, "role": {"member"}})
+	}
+	// An admin who never accepted the invitation is no way back in.
+	boss.post("/settings/people", url.Values{"email": {"later@example.com"}, "role": {"admin"}})
+	if _, body := boss.post("/settings/delete", url.Values{"email": {"boss@example.com"}}); !strings.Contains(body, "only admin") {
+		t.Error("the only admin who can sign in was deleted")
+	}
+	if admins() != 2 {
+		t.Fatal("admins:", admins())
+	}
+	if _, body := boss.post("/settings/ways", url.Values{"way": {"passwords"}}); !strings.Contains(body, "before you switch passwords off") {
+		t.Error("passwords went off without another way in")
+	}
+	if _, status, _ := jo.get("/settings/people/" + boss.id); status != 404 {
+		t.Error("a member can open the panel of a person")
+	}
+	if jo.post("/settings/people/"+jo.id, url.Values{"do": {"save"}, "email": {"jo@example.com"}, "role": {"admin"}}); admins() != 2 {
+		t.Error("a member made themselves an admin")
+	}
+	boss.post("/settings/people/"+jo.id, url.Values{"do": {"save"}, "name": {"Jo"}, "email": {"jo2@example.com"}, "role": {"admin"}})
+	if e.idOf("jo2@example.com") != jo.id || admins() != 3 {
+		t.Error("name, address and role were not saved")
+	}
+}
+
+func TestOwnAddressAndDevices(t *testing.T) {
+	e := newEnv(t)
+	jo := e.person("jo@example.com", false)
+	if _, body := jo.post("/settings/profile", url.Values{"name": {"Jo"}, "email": {"new@example.com"}}); !strings.Contains(body, "current password") {
+		t.Error("a new address went through without the password")
+	}
+	if at, _ := jo.post("/settings/profile", url.Values{"name": {"Jo"}, "email": {"jo@example.com"}}); at != "/settings" {
+		t.Error("a new name alone needs no password:", at)
+	}
+	jo.post("/settings/profile", url.Values{"name": {"Jo"}, "email": {"new@example.com"}, "current": {"long enough 1"}})
+	if e.idOf("new@example.com") != jo.id {
+		t.Error("the address was not changed")
+	}
+	tab := e.person("", false)
+	tab.post("/login", url.Values{"email": {"new@example.com"}, "password": {"long enough 1"}})
+	jo.post("/settings/devices", nil)
+	if at, _, _ := tab.get("/settings"); !strings.HasPrefix(at, "/login") {
+		t.Error("the other browser is still signed in")
+	}
+	if at, _, _ := jo.get("/settings"); at != "/settings" {
+		t.Error("this browser was signed out too")
+	}
+}
+
+func TestRegistrationSwitch(t *testing.T) {
+	e := newEnv(t)
+	boss := e.person("boss@example.com", true)
+	for _, on := range []string{"1", ""} {
+		boss.post("/settings/ways", url.Values{"way": {"registration"}, "on": {on}})
+		at, _, _ := e.person("", false).get("/register")
+		if (at == "/register") != (on == "1") {
+			t.Errorf("switch %q, but /register leads to %s", on, at)
+		}
+	}
+}
+
+// The redirect address is shown before the first save, so it must not change.
+func TestProviderAddressStays(t *testing.T) {
+	e := newEnv(t)
+	boss := e.person("boss@example.com", true)
+	callback := regexp.MustCompile(auth.CallbackPath + `\w+`)
+	_, _, body := boss.get("/settings/provider")
+	before := callback.FindString(body)
+	var idp *httptest.Server
+	idp = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		fmt.Fprintf(w, `{"issuer":%q,"authorization_endpoint":"%[1]s/a","token_endpoint":"%[1]s/t","jwks_uri":"%[1]s/k"}`, idp.URL)
+	}))
+	t.Cleanup(idp.Close)
+	form := url.Values{"name": {"My ID"}, "issuer": {idp.URL + "/wrong"}, "client": {"c"}, "secret": {"s"}}
+	if _, body := boss.post("/settings/provider", form); !strings.Contains(body, `value="My ID"`) {
+		t.Error("a wrong issuer must keep the form as it was typed")
+	}
+	form.Set("issuer", idp.URL)
+	if at, body := boss.post("/settings/provider", form); at != "/settings/people" || !strings.Contains(body, "My ID") {
+		t.Fatal("saving ended at", at)
+	}
+	if _, _, body = boss.get("/settings/provider"); before == "" || callback.FindString(body) != before {
+		t.Errorf("redirect address was %q, is %q", before, callback.FindString(body))
 	}
 }
 

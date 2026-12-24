@@ -27,7 +27,7 @@
   <a class="me" href="/settings" title="Settings" aria-label="Settings"{{if eq (printf "%.8s" $.Page) "settings"}} aria-current="page"{{end}}>{{mono (or .Name .Email)}}</a>
 </header>
 {{end}}
-<main id="main"{{if not .User}} class="gate"{{else if eq .Page "add" "review" "start" "code" "connect"}} class="slim"{{end}}>{{template "main" .}}</main>
+<main id="main"{{if not .User}} class="gate"{{else if eq .Page "add" "review" "start" "code" "connect" "settings-form" "settings-invite" "settings-person"}} class="slim"{{else if eq (printf "%.8s" .Page) "settings"}} class="mid"{{end}}>{{template "main" .}}</main>
 {{if .User}}
 <nav class="tabbar" aria-label="Pages">{{template "tabs" .}}</nav>
 <form action="/files" method="post" enctype="multipart/form-data" hidden><input type="file" name="file" id="anyfile" aria-label="File"></form>
@@ -86,13 +86,3 @@
 </li>{{end}}
 </ul></section>
 {{end}}{{end}}
-
-{{define "setnav"}}
-<div class="head flat"><h1>Settings</h1><form method="post" action="/logout"><button class="btn">{{icon "out"}}Sign out</button></form></div>
-<div class="tabs subnav"><nav aria-label="Settings">
-  <a href="/settings"{{if eq .Page "settings"}} aria-current="page"{{end}}>You</a>
-  <a href="/settings/keys"{{if eq .Page "settings-keys"}} aria-current="page"{{end}}>API keys</a>
-  {{if .User.IsAdmin}}<a href="/settings/people"{{if eq .Page "settings-people"}} aria-current="page"{{end}}>People</a>
-  <a href="/settings/instance"{{if eq .Page "settings-instance"}} aria-current="page"{{end}}>This server</a>{{end}}
-</nav></div>
-{{end}}

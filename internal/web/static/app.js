@@ -114,6 +114,42 @@ document.addEventListener("submit", e => {
     $(".close-it", box).focus();
   }
 });
+// Small forms: a dialog stays open with what you typed when something is wrong,
+// and a switch saves at once without moving the page.
+async function send(form, submitter, kind) {
+  const res = await fetch(form.action, { method: "POST", headers: { "X-Part": kind }, body: new URLSearchParams(new FormData(form, submitter)) });
+  const go = res.headers.get("X-Go");
+  if (kind === "now" && res.ok) {
+    main.innerHTML = await part(location.href);
+  } else if (go) {
+    const to = new URL(go, location), same = to.pathname + to.search === location.pathname + location.search;
+    location = to;
+    if (same) location.reload();
+  } else if (res.status === 422) {
+    dialog.innerHTML = await res.text();
+    $("[role=alert]", dialog)?.scrollIntoView({ block: "nearest" });
+  } else location.reload();
+}
+document.addEventListener("submit", async e => {
+  const form = e.target, now = $("[data-now]", form);
+  if (e.defaultPrevented || !(now || form.matches("dialog [data-part]"))) return;
+  e.preventDefault();
+  if (form.dataset.busy) return;
+  form.dataset.busy = "1";
+  try {
+    const at = document.activeElement.id;
+    if (now?.name === "theme") document.documentElement.dataset.theme = form.elements.theme.value;
+    await send(form, e.submitter, now ? "now" : "1");
+    if (now && at) document.getElementById(at)?.focus();
+  } catch { location.reload(); } finally { delete form.dataset.busy; }
+});
+const show = $("a[data-show]");
+if ($("#fresh")) { // shown once, so it must not hide below the fold after the reload
+  history.scrollRestoration = "manual";
+  $("#keys").scrollIntoView();
+}
+if (show) { history.replaceState(null, "", location.pathname); show.click(); }
+
 document.addEventListener("change", e => {
   if (e.target.matches(".drop input[type=file]") && e.target.files.length) { $("b", e.target.closest(".drop")).textContent = "Reading the file"; e.target.form.requestSubmit(); }
   if (e.target.matches("[data-now]")) e.target.form.requestSubmit();

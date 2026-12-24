@@ -90,6 +90,8 @@ func (s *Server) Handler() (http.Handler, error) {
 	mux.HandleFunc("POST /setup", s.setup)
 	mux.HandleFunc("GET /register", s.registerPage)
 	mux.HandleFunc("POST /register", s.register)
+	mux.HandleFunc("GET /join/{token}", s.joinPage)
+	mux.HandleFunc("POST /join/{token}", s.useLink)
 	mux.HandleFunc("GET /login/{provider}", s.oidcStart)
 	mux.HandleFunc("GET "+auth.CallbackPath+"{provider}", s.oidcCallback)
 	mux.HandleFunc("GET /list/{token}", s.readerList)
@@ -141,20 +143,28 @@ func (s *Server) Handler() (http.Handler, error) {
 	page("POST /activity/{id}/undo", s.undo)
 
 	page("GET /settings", s.settingsPage)
+	page("GET /settings/profile", s.settingsForm("profile"))
 	page("POST /settings/profile", s.saveProfile)
 	page("POST /settings/theme", s.saveTheme)
+	page("GET /settings/password", s.settingsForm("password"))
 	page("POST /settings/password", s.changePassword)
+	page("POST /settings/devices", s.signOutOthers)
+	page("GET /settings/delete", s.settingsForm("delete"))
 	page("POST /settings/delete", s.deleteAccount)
-	page("GET /settings/keys", s.keysPage)
+	page("GET /settings/keys", s.settingsForm("key"))
 	page("POST /settings/keys", s.addKey)
 	page("POST /settings/keys/{id}/delete", s.deleteKey)
 	admin := func(pattern string, h http.HandlerFunc) { mux.Handle(pattern, s.requireUser(s.requireAdmin(h))) }
 	admin("GET /settings/people", s.peoplePage)
-	admin("POST /settings/people", s.addPerson)
+	admin("GET /settings/people/new", s.invitePage)
+	admin("POST /settings/people", s.invite)
+	admin("GET /settings/people/{id}", s.personPage)
 	admin("POST /settings/people/{id}", s.savePerson)
+	admin("POST /settings/ways", s.saveWay)
+	admin("GET /settings/provider", s.providerPage)
+	admin("POST /settings/provider", s.saveProvider)
 	admin("GET /settings/instance", s.instancePage)
 	admin("POST /settings/instance", s.saveInstance)
-	admin("POST /settings/provider", s.saveProvider)
 
 	page("POST /share", s.share) // a phone's share sheet, see the manifest
 
@@ -186,7 +196,7 @@ func (s *Server) loadTemplates() error {
 		"icon": func(name string, class ...string) template.HTML {
 			return template.HTML(`<svg class="i ` + strings.Join(class, " ") + `" aria-hidden="true"><use href="/static/icons.svg?v=` + s.assetVer + `#` + name + `"/></svg>`)
 		},
-		"ago": ago, "mono": monogram, "hue": hue, "n": count,
+		"ago": ago, "every": every, "mono": monogram, "hue": hue, "n": count,
 		"iso":      func(t int64) string { return time.Unix(t, 0).UTC().Format(time.RFC3339) },
 		"join":     strings.Join,
 		"sentence": sentence,
@@ -250,15 +260,28 @@ func (s *Server) takeFlash(w http.ResponseWriter, r *http.Request) *Flash {
 	return &f
 }
 
+// done sends the browser to the next page. app.js, which sends some forms by
+// itself, gets the address in a header, so that it does not load the page twice.
 func (s *Server) done(w http.ResponseWriter, r *http.Request, to, text string) {
-	if text != "" {
+	part := r.Header.Get("X-Part")
+	if text != "" && part != "now" { // a switch shows its new state itself
 		s.flash(w, r, Flash{Text: text})
+	}
+	if part != "" {
+		w.Header().Set("X-Go", to)
+		w.WriteHeader(http.StatusNoContent)
+		return
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
 func (s *Server) fail(w http.ResponseWriter, r *http.Request, to string, err error) {
 	s.flash(w, r, Flash{Text: err.Error(), Bad: true})
+	if r.Header.Get("X-Part") != "" {
+		w.Header().Set("X-Go", to)
+		w.WriteHeader(http.StatusConflict)
+		return
+	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 

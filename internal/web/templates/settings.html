@@ -1,9 +1,24 @@
 {{define "title"}}Settings · SubRelay{{end}}
-{{define "main"}}{{template "setnav" .}}<div class="stack">
-<section><div><h2>Look</h2></div><form method="post" action="/settings/theme"><div class="chips" role="radiogroup" aria-label="Look">{{range arr "system" "dark" "light"}}<label><input type="radio" name="theme" value="{{.}}"{{if eq . $.User.Theme}} checked{{end}} data-now>{{if eq . "system"}}Like the device{{else if eq . "dark"}}Dark{{else}}Light{{end}}</label>{{end}}<noscript><button class="btn sm">Save</button></noscript></div></form></section>
-<section><div><h2>You</h2><p>{{.User.Email}}{{with .SSO}}, signs in with {{.}}{{end}}</p></div><form class="form" method="post" action="/settings/profile"><label class="field"><span>Name</span><input type="text" name="name" value="{{.User.Name}}" maxlength="80" autocomplete="name"></label><div><button class="btn main">Save</button></div></form></section>
-<section><div><h2>Password</h2><p>{{if .User.HasPass}}Changing it signs out your other devices.{{else}}You have none, because you sign in with {{.SSO}}.{{end}}</p></div><form class="form" method="post" action="/settings/password"><input type="hidden" name="username" value="{{.User.Email}}" autocomplete="username">
-{{if .User.HasPass}}<label class="field"><span>Current password</span><input type="password" name="current" autocomplete="current-password" required></label>{{end}}
-<label class="field"><span>New password</span><input type="password" name="new" autocomplete="new-password" minlength="8" maxlength="72" required></label><div><button class="btn">{{if .User.HasPass}}Change{{else}}Set{{end}} password</button></div></form></section>
-<section><div><h2>Delete the account</h2><p>Removes your list, places and history from this server. Your apps keep their channels.</p></div><form class="form" method="post" action="/settings/delete" data-ask="Delete your account?|This cannot be undone. Download your list first if you want to keep it."><label class="field"><span>Your email address, to confirm</span><input type="email" name="email" autocomplete="off" required></label><div><button class="btn danger">Delete the account</button></div></form></section>
-</div><p class="mut small sect">SubRelay {{.Version}}</p>{{end}}
+{{define "main"}}{{template "setnav" .}}
+<section class="group"><header><h2>You</h2></header><ul class="set">
+<li><b>Name and email</b><span>{{or .User.Name "No name yet"}}<small>{{.User.Email}}</small></span><a class="btn" href="/settings/profile" data-dialog>Change<span class="sr"> name and email</span></a></li>
+<li><b>Look</b><form class="span" method="post" action="/settings/theme"><div class="chips" role="radiogroup" aria-label="Look">{{range arr "system" "dark" "light"}}<label><input type="radio" id="theme-{{.}}" name="theme" value="{{.}}"{{if eq . $.User.Theme}} checked{{end}} data-now>{{if eq . "system"}}Like the device{{else if eq . "dark"}}Dark{{else}}Light{{end}}</label>{{end}}<noscript><button class="btn sm">Save</button></noscript></div></form></li></ul></section>
+
+<section class="group"><header><h2>Signing in</h2></header><ul class="set">
+{{with .SSO}}<li><b>{{.}}</b><span>Connected</span></li>{{end}}
+<li><b>Password</b><span>{{if .User.HasPass}}Set{{else}}None<small>You do not need one, because you sign in with {{.SSO}}.</small>{{end}}</span><a class="btn" href="/settings/password" data-dialog>{{if .User.HasPass}}Change{{else}}Set one{{end}}<span class="sr"> password</span></a></li>
+<li><b>Devices</b><span>{{if gt .Others 0}}Signed in here, and on {{.Others}} more{{else}}Signed in only here{{end}}</span>{{if gt .Others 0}}<form method="post" action="/settings/devices" data-ask="Sign out everywhere else?|{{n .Others "other browser"}} will ask for your sign-in again. Your places and API keys keep working."><button class="btn">Sign out the others</button></form>{{end}}</li></ul></section>
+
+<section class="group" id="keys"><header><div><h2>API keys</h2><p>For scripts and other apps. A key can read and change your list, and nothing else.</p></div><a class="btn" href="/settings/keys" data-dialog>{{icon "plus"}}Make a key</a></header>
+{{if .Fresh}}<div class="fresh"><h3>Your new key</h3><p>Copy it now. It is not shown again.</p><div class="linkbox"><input type="text" id="fresh" value="{{.Fresh}}" readonly aria-label="Key"><button class="btn main" type="button" data-copy="fresh">{{icon "copy"}}Copy</button></div>
+<details class="more"><summary>How to use it</summary><pre><code>curl {{.Base}}/api/subscriptions \
+  -H "Authorization: Bearer $KEY"
+
+curl {{.Base}}/api/subscriptions \
+  -H "Authorization: Bearer $KEY" \
+  -d '{"channel": "@handle", "groups": ["Music"]}'</code></pre></details></div>{{end}}
+<ul class="set">{{range .Keys}}<li><b>{{.Name}}</b><span>{{if .Used}}Used {{ago .Used}}{{else}}Never used{{end}}</span><form method="post" action="/settings/keys/{{.ID}}/delete" data-ask="Delete the key {{.Name}}?|Whatever uses it stops working at once."><button class="btn danger">Delete</button></form></li>{{else}}<li><span class="mut span">You have none.</span></li>{{end}}</ul>
+<p class="hint">What a key can do is in <a href="https://github.com/samumatic/subrelay/blob/main/docs/api.md" target="_blank" rel="noopener noreferrer">docs/api.md</a>.</p></section>
+
+<section class="group"><header><h2>Leaving</h2></header><ul class="set">
+<li><b>Delete the account</b><span>Removes your list, places and history from this server<small>Your apps keep their channels.</small></span><a class="btn danger" href="/settings/delete" data-dialog>Delete</a></li></ul></section>{{end}}

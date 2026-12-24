@@ -1,0 +1,11 @@
+{{define "title"}}{{if .Gone}}Link{{else if .New}}Invitation{{else}}New password{{end}} · SubRelay{{end}}
+{{define "main"}}{{template "way"}}
+{{if .Gone}}<h1>This link no longer works</h1><p class="mut">It was used already, was replaced by a newer one, or is older than 7 days. Ask whoever sent it for a new one.</p><div class="form"><a class="btn" href="/login">Sign in</a></div>
+{{else if .User}}<h1>This link is for {{.For.Email}}</h1><p class="mut">You are signed in as {{.User.Email}}. Open the link in a private window, or sign out here and open it again.</p><form class="form" method="post" action="/logout"><button class="btn">Sign out</button></form>
+{{else}}<h1>{{if .New}}Welcome to SubRelay{{else}}Choose a new password{{end}}</h1><p class="mut">{{if .New}}You are invited. SubRelay keeps one list of the channels you follow, the same in every app you watch in.{{else}}For {{.For.Email}}. You will be signed out on your other devices.{{end}}</p>{{template "problem" .}}
+<div class="form">{{if .New}}{{range .Providers}}<a class="btn{{if $.NoPassword}} main{{end}}" href="/login/{{.ID}}">Go on with {{.Name}}</a>{{end}}{{if .Providers}}<p class="mut small">There, use the account with the address {{.For.Email}}.</p>{{end}}{{end}}
+{{if .NoPassword}}{{if not .New}}<p class="mut">Passwords are switched off here. <a href="/login">Sign in</a></p>{{end}}{{else}}{{if and .New .Providers}}<div class="or">or with a password</div>{{end}}
+<form class="form" method="post">{{if .New}}<label class="field"><span>Name</span><input type="text" name="name" value="{{or .Name .For.Name}}" maxlength="80" autocomplete="name"></label>{{end}}
+<label class="field"><span>Email</span><input type="email" name="username" value="{{.For.Email}}" autocomplete="username" readonly></label>
+<label class="field"><span>{{if .New}}Password{{else}}New password{{end}}</span><input type="password" name="password" autocomplete="new-password" minlength="8" maxlength="72" required><small>At least 8 characters.</small></label>
+<button class="btn main">{{if .New}}Begin{{else}}Save and sign in{{end}}</button></form>{{end}}</div>{{end}}{{end}}
