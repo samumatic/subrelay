@@ -71,9 +71,9 @@ func Run(d *sql.DB, path string, secret auth.Secret) (Result, error) {
 	res.Channels, res.Skipped = len(changes), skipped
 	lib := &relay.Library{DB: d}
 	for _, u := range users {
-		if _, err := d.Exec(`INSERT INTO users (id, email, name, password_hash, oidc_issuer, oidc_subject, is_admin, disabled, created_at)
-			VALUES (?, ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, ?)`,
-			u.id, u.email, u.name, u.hash, u.issuer, u.subject, u.admin, u.disabled, u.created); err != nil {
+		if _, err := d.Exec(`INSERT INTO users (id, email, name, password_hash, oidc_issuer, oidc_subject, is_admin, disabled, email_unproven, created_at)
+			VALUES (?, ?, ?, nullif(?, ''), nullif(?, ''), nullif(?, ''), ?, ?, ?, ?)`,
+			u.id, u.email, u.name, u.hash, u.issuer, u.subject, u.admin, u.disabled, !u.admin && u.hash != "" && u.subject == "", u.created); err != nil {
 			return res, fmt.Errorf("account %s: %w", u.id, err)
 		}
 		res.Users++

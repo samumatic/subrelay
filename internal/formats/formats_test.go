@@ -4,11 +4,13 @@ import (
 	"archive/zip"
 	"bytes"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 const (
@@ -107,5 +109,66 @@ func TestRejects(t *testing.T) {
 		if f, err := Read([]byte(s), t.TempDir()); err == nil {
 			t.Errorf("%.20q read as %+v", s, f)
 		}
+	}
+}
+
+// backup is a database made with the given SQL.
+func backup(t *testing.T, schema string) []byte {
+	t.Helper()
+	p := filepath.Join(t.TempDir(), "x.db")
+	d, _ := sql.Open("sqlite", p)
+	if _, err := d.Exec(schema); err != nil {
+		t.Fatal(err)
+	}
+	d.Close()
+	body, _ := os.ReadFile(p)
+	return body
+}
+
+// Small files that would keep the server busy for good, or fill its memory.
+func TestHostileFiles(t *testing.T) {
+	endless := `WITH RECURSIVE c(x) AS (SELECT 1 UNION ALL SELECT x + 1 FROM c) SELECT x AS uid, 0 AS service_id, 'https://www.youtube.com/channel/UC' || printf('%022d', x) AS url, 'n' AS name FROM c`
+	var groups, channels strings.Builder
+	for i := range 200_000 {
+		fmt.Fprintf(&groups, `,"g%d"`, i)
+	}
+	for i := range maxItems + 1 {
+		fmt.Fprintf(&channels, "UC%022d,x\n", i)
+	}
+	var z bytes.Buffer
+	zw := zip.NewWriter(&z)
+	zeros := make([]byte, 60<<20)
+	for i := range 6 {
+		w, _ := zw.Create(fmt.Sprint(i, ".csv"))
+		w.Write(zeros)
+	}
+	zw.Close()
+	for name, body := range map[string][]byte{
+		"endless view":    backup(t, "CREATE VIEW subscriptions AS "+endless),
+		"computed column": backup(t, `CREATE TABLE subscriptions (uid, service_id, url, name AS (hex(zeroblob(400000000)))); INSERT INTO subscriptions VALUES (1, 0, 'x')`),
+		"many lists":      []byte("[" + strings.Repeat("{},", 5<<20) + "{}]"),
+		"many tags":       []byte("<opml><body>" + strings.Repeat("<outline/>", 1<<20) + "</body></opml>"),
+		"many cells":      []byte(strings.Repeat(",", 8<<20)),
+		"many channels":   []byte(channels.String()),
+		"zip bomb":        z.Bytes(),
+	} {
+		start := time.Now()
+		if f, err := Read(body, t.TempDir()); err == nil {
+			t.Errorf("%s: read %d channels", name, len(f.Items))
+		}
+		if took := time.Since(start); took > 15*time.Second {
+			t.Errorf("%s: took %v", name, took)
+		}
+	}
+	// A view for the groups only costs the groups.
+	f, err := Read(backup(t, `CREATE TABLE subscriptions (uid INTEGER PRIMARY KEY, service_id, url, name);
+		INSERT INTO subscriptions VALUES (1, 0, 'https://www.youtube.com/channel/`+a+`', 'A'); CREATE TABLE feed_group (uid, name, sort_order);
+		CREATE VIEW feed_group_subscription_join AS SELECT uid AS group_id, uid AS subscription_id FROM (`+endless+`)`), t.TempDir())
+	if err != nil || len(f.Items) != 1 || f.Items[0].Groups != nil {
+		t.Errorf("view for groups: %+v, %v", f, err)
+	}
+	f = read(t, `[{"id":"`+a+`","groups":["g"`+groups.String()+`]}]`)
+	if len(f.Items) != 1 || len(f.Items[0].Groups) != maxGroups {
+		t.Error("the groups of one channel have no limit")
 	}
 }

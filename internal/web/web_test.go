@@ -11,9 +11,12 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/samumatic/subrelay/internal/auth"
@@ -846,4 +849,120 @@ func TestFirstSyncHeadline(t *testing.T) {
 	// A wrong address keeps the key that was typed; a refused key goes.
 	_, body = a.post("/connect/tubeshelf", url.Values{"url": {"127.0.0.1:1"}, "key": {"typed-key"}})
 	has(t, "wrong address", body, "not running at that address", `value="typed-key"`)
+}
+
+// Guesses sent at the same moment count like guesses one after another.
+func TestGuessingIsSlow(t *testing.T) {
+	e := newEnv(t)
+	jo := e.person("jo@example.com", false)
+	try := func(pw string) string {
+		_, body := e.person("", false).post("/login", url.Values{"email": {"jo@example.com"}, "password": {pw}})
+		return body
+	}
+	for range 2 * limiterMax { // signing in does not count
+		if strings.Contains(try("long enough 1"), "Too many") {
+			t.Fatal("right passwords were counted")
+		}
+	}
+	var checked atomic.Int32
+	var wg sync.WaitGroup
+	for range 5 * limiterMax {
+		wg.Go(func() {
+			if strings.Contains(try("wrong one"), "Wrong email") {
+				checked.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if n := checked.Load(); n != limiterMax {
+		t.Errorf("%d guesses were checked, want %d", n, limiterMax)
+	}
+	// Nor can a borrowed browser guess the password in the settings.
+	for range limiterMax {
+		jo.post("/settings/password", url.Values{"current": {"wrong one"}, "new": {"another one 2"}})
+	}
+	if _, body := jo.post("/settings/password", url.Values{"current": {"long enough 1"}, "new": {"another one 2"}}); !strings.Contains(body, "Too many") {
+		t.Error("the settings allow any number of guesses")
+	}
+}
+
+func TestClientIP(t *testing.T) {
+	r := httptest.NewRequest("GET", "/", nil)
+	for _, c := range []struct {
+		trust              bool
+		remote, xff, wants string
+	}{
+		{false, "192.0.2.1:99", "198.51.100.7", "192.0.2.1"},
+		{true, "192.0.2.1:99", "203.0.113.5, 198.51.100.7", "198.51.100.7"},
+		{true, "192.0.2.1:99", "", "192.0.2.1"},
+		{false, "[2001:db8:1:2:3:4:5:6]:99", "", "2001:db8:1:2::/64"},
+		{false, "[::ffff:192.0.2.1]:99", "", "::ffff:192.0.2.1"},
+	} {
+		r.RemoteAddr = c.remote
+		r.Header.Set("X-Forwarded-For", c.xff)
+		if got := (&Server{TrustProxy: c.trust}).clientIP(r); got != c.wants {
+			t.Errorf("%+v: %s", c, got)
+		}
+	}
+}
+
+func TestFormsHaveALimit(t *testing.T) {
+	e := newEnv(t)
+	e.person("jo@example.com", false)
+	at, _ := e.person("", false).post("/login", url.Values{"pad": {strings.Repeat("x", maxForm)}, "email": {"jo@example.com"}, "password": {"long enough 1"}})
+	if !strings.HasPrefix(at, "/login") {
+		t.Error("a huge form was read:", at)
+	}
+}
+
+// Somebody's own word for an address is not enough for single sign-on; an
+// admin can confirm it.
+func TestVouchForAnAddress(t *testing.T) {
+	e := newEnv(t)
+	boss, jo := e.person("boss@example.com", true), e.person("jo@example.com", false)
+	unproven := func(id string) (yes bool) {
+		e.s.DB.QueryRow(`SELECT email_unproven FROM users WHERE id = ?`, id).Scan(&yes)
+		return yes
+	}
+	if unproven(jo.id) {
+		t.Error("an address an admin gave counts as unproven")
+	}
+	jo.post("/settings/profile", url.Values{"name": {""}, "email": {"new@example.com"}, "current": {"long enough 1"}})
+	boss.post("/settings/ways", url.Values{"way": {"registration"}, "on": {"1"}})
+	e.person("", false).post("/register", url.Values{"email": {"reg@example.com"}, "password": {"long enough 1"}})
+	if !unproven(jo.id) || !unproven(e.idOf("reg@example.com")) {
+		t.Error("an address somebody typed themselves counts as proven")
+	}
+	page, tick := "/settings/people/"+jo.id, `name="vouch"`
+	if _, _, body := boss.get(page); strings.Contains(body, tick) {
+		t.Error("asks about single sign-on where there is none")
+	}
+	if err := auth.SaveProvider(e.s.DB, e.s.Secret, auth.Provider{Name: "ID", Issuer: "https://id.example.com", ClientID: "c", Enabled: true}, "s"); err != nil {
+		t.Fatal(err)
+	}
+	_, _, body := boss.get(page)
+	has(t, "person", body, tick)
+	form := url.Values{"do": {"save"}, "name": {"Jo"}, "email": {"new@example.com"}, "role": {"member"}}
+	if boss.post(page, form); !unproven(jo.id) {
+		t.Error("saving a name vouched for the address")
+	}
+	form.Set("vouch", "1")
+	if boss.post(page, form); unproven(jo.id) {
+		t.Error("the tick was not saved")
+	}
+}
+
+func TestFilesArePrivate(t *testing.T) {
+	path := t.TempDir() + "/relay.db"
+	os.WriteFile(path, nil, 0o644) // as older versions made it
+	d, err := db.Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer d.Close()
+	for _, side := range []string{"", "-wal"} {
+		if st, err := os.Stat(path + side); err != nil || st.Mode().Perm() != 0o600 {
+			t.Errorf("relay.db%s: %v, %v", side, st.Mode(), err)
+		}
+	}
 }

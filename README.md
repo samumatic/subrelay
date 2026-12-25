@@ -31,6 +31,10 @@ services:
     restart: unless-stopped
     ports:
       - "5173:5173"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt:
+      - no-new-privileges:true
     volumes:
       - ./data:/app/data
 ```
@@ -41,7 +45,7 @@ mkdir -p data && sudo chown 1000:1000 data && docker compose up -d
 
 Open **http://localhost:5173** and make the first account. Everything else is set in the app.
 
-Behind a reverse proxy, set `SUBRELAY_URL` to the public address, like `https://subs.example.com`. `docker exec subrelay /subrelay help` lists the other variables and the commands for backups and lost passwords.
+Behind a reverse proxy, set `SUBRELAY_URL` to the public address, like `https://subs.example.com`, and `TRUST_PROXY_HEADERS=1`. Without the second, all visitors look like one, and somebody who guesses passwords locks out everybody for a few minutes. Do not set it when people can also reach SubRelay without the proxy. If you let strangers make accounts, set `SUBRELAY_OUTBOUND_STRICT=1` as well, so that they cannot reach your own network through SubRelay. `docker exec subrelay /subrelay help` lists the other variables and the commands for backups and lost passwords.
 
 ## Coming from SubRelay 1
 

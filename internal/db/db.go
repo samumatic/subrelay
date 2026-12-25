@@ -6,6 +6,7 @@ import (
 	"embed"
 	"fmt"
 	"io/fs"
+	"os"
 	"sort"
 
 	_ "modernc.org/sqlite"
@@ -16,6 +17,16 @@ var migrations embed.FS
 
 // Open opens (and creates if needed) the database at path and migrates it.
 func Open(path string) (*sql.DB, error) {
+	// It holds password hashes and sealed keys, so only its owner may read it.
+	// SQLite gives its side files the mode of the database.
+	f, err := os.OpenFile(path, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	f.Close()
+	for _, side := range []string{"", "-wal", "-shm"} {
+		os.Chmod(path+side, 0o600) // made by an older version; not possible for a file of somebody else
+	}
 	dsn := "file:" + path + "?_pragma=journal_mode(WAL)&_pragma=foreign_keys(1)" +
 		"&_pragma=busy_timeout(5000)&_pragma=synchronous(NORMAL)&_txlock=immediate"
 	d, err := sql.Open("sqlite", dsn)

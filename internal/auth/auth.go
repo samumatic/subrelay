@@ -285,6 +285,12 @@ func LoadSecret(dataDir string) (Secret, error) {
 	return sha256.Sum256([]byte("subrelay:" + raw)), nil
 }
 
+// For derives a key for one purpose. Cookies use it, so that a sealed value
+// from one place cannot be opened by handing it in at another.
+func (s Secret) For(purpose string) Secret {
+	return sha256.Sum256(append([]byte("subrelay for "+purpose+":"), s[:]...))
+}
+
 func (s Secret) gcm() cipher.AEAD {
 	block, _ := aes.NewCipher(s[:])
 	g, _ := cipher.NewGCM(block)

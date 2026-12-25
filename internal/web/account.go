@@ -45,17 +45,19 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, again, errors.New("signing in with a password is switched off here"))
 		return
 	}
-	// Only wrong passwords count: a household behind one address signs in often.
-	if s.logins.blocked(clientIP(r)) {
+	// Counted before the check, or many guesses sent at once would all get
+	// through. Only wrong ones stay counted: a household behind one address
+	// signs in often.
+	if !s.logins.take(s.clientIP(r)) {
 		s.fail(w, r, again, errTooMany)
 		return
 	}
 	u, err := auth.Login(s.DB, r.FormValue("email"), r.FormValue("password"))
 	if err != nil {
-		s.logins.record(clientIP(r))
 		s.fail(w, r, again, err)
 		return
 	}
+	s.logins.giveBack(s.clientIP(r))
 	s.signIn(w, r, u, next)
 }
 
@@ -98,11 +100,10 @@ func (s *Server) register(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, r, "/login", errors.New("new accounts are switched off here"))
 		return
 	}
-	if s.logins.blocked(clientIP(r)) {
+	if !s.logins.take(s.clientIP(r)) {
 		s.fail(w, r, "/register", errTooMany)
 		return
 	}
-	s.logins.record(clientIP(r))
 	s.create(w, r, "/register", false)
 }
 
@@ -116,6 +117,12 @@ func (s *Server) create(w http.ResponseWriter, r *http.Request, form string, adm
 	if err != nil {
 		s.fail(w, r, form, err)
 		return
+	}
+	if !admin {
+		if err := auth.SetUnproven(s.DB, u.ID, true); err != nil {
+			s.broken(w, r, err)
+			return
+		}
 	}
 	s.signIn(w, r, u, "/")
 }

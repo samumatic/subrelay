@@ -161,6 +161,23 @@ func TestOIDCLogin(t *testing.T) {
 	if got, err := p.login(t, env, map[string]any{"sub": "sub-4", "email": "victim@example.com", "email_verified": false}); err == nil && got.ID == victim.ID {
 		t.Error("an unverified email address was linked to an existing account")
 	}
+	// An address somebody typed themselves opens nothing until an admin vouches for it.
+	squatter, _ := CreateUser(d, "mallory@example.com", "", "correct horse", false)
+	if err := SetProfile(d, squatter.ID, "", "real@example.com", true); err != nil {
+		t.Fatal(err)
+	}
+	real := map[string]any{"sub": "sub-real", "email": "real@example.com", "email_verified": true}
+	if got, err := p.login(t, env, real); err == nil {
+		t.Errorf("signed in to an account somebody else prepared: %+v", got)
+	}
+	SetProfile(d, squatter.ID, "New name", "REAL@example.com", true) // the same address
+	if _, err := p.login(t, env, real); err == nil {
+		t.Error("saving the same address again made it trusted")
+	}
+	SetUnproven(d, squatter.ID, false)
+	if got, err := p.login(t, env, real); err != nil || got.ID != squatter.ID {
+		t.Errorf("after an admin vouched: %+v, %v", got, err)
+	}
 	// A different subject must not take over an already linked account.
 	if other, err := p.login(t, env, map[string]any{"sub": "sub-3", "email": "local@example.com"}); err == nil && other.ID == local.ID {
 		t.Error("a second OIDC subject took over a linked account")

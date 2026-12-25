@@ -230,7 +230,7 @@ const askCookie = "subrelay_ask"
 // toInvidious sends the browser to the server's own page, where the user
 // allows SubRelay to manage subscriptions. place is set when reconnecting.
 func (s *Server) toInvidious(w http.ResponseWriter, r *http.Request, address, place string) {
-	http.SetCookie(w, &http.Cookie{Name: askCookie, Value: s.Secret.Seal(address + "\n" + place), Path: "/connect/invidious", HttpOnly: true,
+	http.SetCookie(w, &http.Cookie{Name: askCookie, Value: s.Secret.For(askCookie).Seal(address + "\n" + place), Path: "/connect/invidious", HttpOnly: true,
 		Secure: isHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: 900})
 	http.Redirect(w, r, places.InvidiousAuthorize(address, baseURL(r)+"/connect/invidious/back"), http.StatusSeeOther)
 }
@@ -243,7 +243,7 @@ func (s *Server) invidiousBack(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: askCookie, Path: form, MaxAge: -1})
-	plain, err := s.Secret.Open(c.Value)
+	plain, err := s.Secret.For(askCookie).Open(c.Value)
 	token := r.URL.Query().Get("token")
 	if err != nil || token == "" {
 		s.fail(w, r, form, errors.New("the server sent no token back; try again"))
