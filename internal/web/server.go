@@ -13,10 +13,13 @@ import (
 	"html/template"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"net"
 	"net/http"
+	"net/netip"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -51,6 +54,8 @@ type Server struct {
 	Secret  auth.Secret
 	DataDir string
 	Version string
+	// TrustProxy takes visitors' addresses from X-Forwarded-For.
+	TrustProxy bool
 
 	pages    map[string]*template.Template
 	assetVer string
@@ -186,7 +191,7 @@ func (s *Server) Handler() (http.Handler, error) {
 
 	// Rejects cross-site POSTs (CSRF) using Sec-Fetch-Site and Origin.
 	csrf := http.NewCrossOriginProtection()
-	return compress(securityHeaders(csrf.Handler(s.loadUser(mux)))), nil
+	return compress(securityHeaders(csrf.Handler(limitBody(s.loadUser(mux))))), nil
 }
 
 // M is what templates and JSON answers are given.
@@ -239,7 +244,7 @@ type Flash struct {
 
 func (s *Server) flash(w http.ResponseWriter, r *http.Request, f Flash) {
 	raw, _ := json.Marshal(f)
-	http.SetCookie(w, &http.Cookie{Name: flashCookie, Value: s.Secret.Seal(string(raw)), Path: "/", HttpOnly: true,
+	http.SetCookie(w, &http.Cookie{Name: flashCookie, Value: s.Secret.For(flashCookie).Seal(string(raw)), Path: "/", HttpOnly: true,
 		Secure: isHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: 60})
 }
 
@@ -249,7 +254,7 @@ func (s *Server) takeFlash(w http.ResponseWriter, r *http.Request) *Flash {
 		return nil
 	}
 	http.SetCookie(w, &http.Cookie{Name: flashCookie, Path: "/", HttpOnly: true, Secure: isHTTPS(r), SameSite: http.SameSiteLaxMode, MaxAge: -1})
-	raw, err := s.Secret.Open(c.Value)
+	raw, err := s.Secret.For(flashCookie).Open(c.Value)
 	if err != nil {
 		return nil
 	}
@@ -372,6 +377,22 @@ func securityHeaders(h http.Handler) http.Handler {
 	})
 }
 
+const maxForm = 2 << 20
+
+// limitBody keeps forms small, also those of people who are not signed in.
+// The few addresses that take files set their own limit.
+func limitBody(h http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch p := r.URL.Path; {
+		case p == "/files", p == "/share", p == "/api/imports/auto", p == "/api/sync/subscriptions",
+			strings.HasPrefix(p, "/places/") && strings.HasSuffix(p, "/file"):
+		default:
+			r.Body = http.MaxBytesReader(w, r.Body, maxForm)
+		}
+		h.ServeHTTP(w, r)
+	})
+}
+
 func publicURL() string {
 	for _, k := range []string{"SUBRELAY_URL", "APP_URL"} { // APP_URL: the name in SubRelay 1
 		if v := strings.TrimRight(os.Getenv(k), "/"); v != "" {
@@ -481,18 +502,23 @@ func localPath(p string) string {
 	return p
 }
 
-func clientIP(r *http.Request) string {
-	if os.Getenv("TRUST_PROXY_HEADERS") != "" {
+// clientIP is what sign-in attempts are counted by. For IPv6 it is the
+// network, because one customer has a whole /64 to pick addresses from.
+func (s *Server) clientIP(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if f := r.Header.Get("X-Forwarded-For"); s.TrustProxy && f != "" {
 		// The last entry is the one the proxy added; earlier ones come from the client.
-		if f := r.Header.Get("X-Forwarded-For"); f != "" {
-			parts := strings.Split(f, ",")
-			return strings.TrimSpace(parts[len(parts)-1])
+		host = strings.TrimSpace(f[strings.LastIndex(f, ",")+1:])
+	}
+	if ip, err := netip.ParseAddr(host); err == nil && ip.Is6() && !ip.Is4In6() {
+		if net, err := ip.WithZone("").Prefix(64); err == nil {
+			return net.String()
 		}
 	}
-	if host, _, err := net.SplitHostPort(r.RemoteAddr); err == nil {
-		return host
-	}
-	return r.RemoteAddr
+	return host
 }
 
 // limiter allows a few attempts per client in a time window.
@@ -503,30 +529,36 @@ type limiter struct {
 
 const limiterMax, limiterWindow = 10, 5 * time.Minute
 
-func (l *limiter) recent(key string) []time.Time {
-	if l.hits == nil || len(l.hits) > 10000 {
+func expired(t time.Time) bool { return time.Since(t) >= limiterWindow }
+
+// take counts an attempt, or reports false when there were too many.
+func (l *limiter) take(key string) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if len(l.hits) > 10000 {
+		maps.DeleteFunc(l.hits, func(_ string, at []time.Time) bool { return expired(at[len(at)-1]) })
+	}
+	if l.hits == nil || len(l.hits) > 100000 { // memory comes first
 		l.hits = map[string][]time.Time{}
 	}
-	kept := l.hits[key][:0]
-	for _, t := range l.hits[key] {
-		if time.Since(t) < limiterWindow {
-			kept = append(kept, t)
-		}
+	at := slices.DeleteFunc(l.hits[key], expired)
+	ok := len(at) < limiterMax
+	if ok {
+		at = append(at, time.Now())
 	}
-	l.hits[key] = kept
-	return kept
+	l.hits[key] = at
+	return ok
 }
 
-func (l *limiter) blocked(key string) bool {
+// giveBack forgets an attempt that turned out well.
+func (l *limiter) giveBack(key string) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return len(l.recent(key)) >= limiterMax
-}
-
-func (l *limiter) record(key string) {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	l.hits[key] = append(l.recent(key), time.Now())
+	if at := l.hits[key]; len(at) > 1 {
+		l.hits[key] = at[:len(at)-1]
+	} else {
+		delete(l.hits, key)
+	}
 }
 
 var errTooMany = errors.New("too many attempts; wait a few minutes")

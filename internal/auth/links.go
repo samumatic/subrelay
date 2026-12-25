@@ -96,8 +96,9 @@ func cleanEmail(email string) (string, error) {
 	return email, nil
 }
 
-// SetProfile changes a user's name and address.
-func SetProfile(d *sql.DB, userID, name, email string) error {
+// SetProfile changes a user's name and address. own says that a member typed
+// the address for themselves, so that nobody vouches for it.
+func SetProfile(d *sql.DB, userID, name, email string, own bool) error {
 	name, err := cleanName(name)
 	if err != nil {
 		return err
@@ -105,10 +106,17 @@ func SetProfile(d *sql.DB, userID, name, email string) error {
 	if email, err = cleanEmail(email); err != nil {
 		return err
 	}
-	_, err = d.Exec(`UPDATE users SET name = ?, email = ? WHERE id = ?`, name, email, userID)
+	_, err = d.Exec(`UPDATE users SET name = ?, email = ?, email_unproven = CASE WHEN email != ? THEN ? ELSE email_unproven END WHERE id = ?`,
+		name, email, email, own, userID)
 	if err != nil && strings.Contains(err.Error(), "UNIQUE") {
 		return ErrEmailTaken
 	}
+	return err
+}
+
+// SetUnproven notes whether anybody vouches for a user's address.
+func SetUnproven(d *sql.DB, userID string, unproven bool) error {
+	_, err := d.Exec(`UPDATE users SET email_unproven = ? WHERE id = ?`, unproven, userID)
 	return err
 }
 

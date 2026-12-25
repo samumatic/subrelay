@@ -32,7 +32,7 @@ func (s *Server) settingsPage(w http.ResponseWriter, r *http.Request) {
 	rows.Close()
 	fresh := ""
 	if c, err := r.Cookie(keyCookie); err == nil && r.Header.Get("X-Part") == "" {
-		fresh, _ = s.Secret.Open(c.Value)
+		fresh, _ = s.Secret.For(keyCookie).Open(c.Value)
 		http.SetCookie(w, &http.Cookie{Name: keyCookie, Path: "/settings", MaxAge: -1})
 	}
 	s.render(w, r, "settings", M{"SSO": s.ssoName(u.ID), "Others": s.signedIn(u.ID) - 1, "Keys": keys, "Fresh": fresh, "Base": baseURL(r)})
@@ -69,17 +69,29 @@ func (s *Server) showForm(w http.ResponseWriter, r *http.Request, form string, d
 	s.renderStatus(w, r, status, "settings-form", data)
 }
 
+// confirm checks the password of somebody who is signed in, as rarely as at
+// the sign-in, so that a borrowed browser cannot be used to guess it.
+func (s *Server) confirm(u *auth.User, pw, wrong string) error {
+	key := "user " + u.ID
+	if !s.logins.take(key) {
+		return errTooMany
+	}
+	if _, err := auth.Login(s.DB, u.Email, pw); err != nil {
+		return errors.New(wrong)
+	}
+	s.logins.giveBack(key)
+	return nil
+}
+
 func (s *Server) saveProfile(w http.ResponseWriter, r *http.Request) {
 	u := s.user(r)
 	name, email := r.FormValue("name"), strings.TrimSpace(r.FormValue("email"))
 	err := error(nil)
 	if email != u.Email && u.HasPass { // the address opens the account, so a borrowed browser must not change it
-		if _, bad := auth.Login(s.DB, u.Email, r.FormValue("current")); bad != nil {
-			err = errors.New("a new address needs your current password")
-		}
+		err = s.confirm(u, r.FormValue("current"), "a new address needs your current password")
 	}
 	if err == nil {
-		err = auth.SetProfile(s.DB, u.ID, name, email)
+		err = auth.SetProfile(s.DB, u.ID, name, email, !u.IsAdmin)
 	}
 	if err != nil {
 		s.showForm(w, r, "profile", M{"Name": name, "Email": email}, err)
@@ -98,8 +110,8 @@ func (s *Server) saveTheme(w http.ResponseWriter, r *http.Request) {
 func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) {
 	u := s.user(r)
 	if u.HasPass {
-		if _, err := auth.Login(s.DB, u.Email, r.FormValue("current")); err != nil {
-			s.showForm(w, r, "password", M{}, errors.New("the current password is wrong"))
+		if err := s.confirm(u, r.FormValue("current"), "the current password is wrong"); err != nil {
+			s.showForm(w, r, "password", M{}, err)
 			return
 		}
 	}
@@ -148,7 +160,7 @@ func (s *Server) addKey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// Shown once on the next page; only its hash is stored.
-	http.SetCookie(w, &http.Cookie{Name: keyCookie, Value: s.Secret.Seal(key), Path: "/settings", HttpOnly: true,
+	http.SetCookie(w, &http.Cookie{Name: keyCookie, Value: s.Secret.For(keyCookie).Seal(key), Path: "/settings", HttpOnly: true,
 		Secure: isHTTPS(r), SameSite: http.SameSiteStrictMode, MaxAge: 60})
 	s.done(w, r, "/settings#keys", "")
 }

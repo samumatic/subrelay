@@ -175,13 +175,13 @@ func OIDCStart(ctx context.Context, d *sql.DB, s Secret, providerID, invite, bas
 	f := flow{Provider: p.ID, State: NewToken(), Nonce: NewToken(), Verifier: oauth2.GenerateVerifier(),
 		Expires: time.Now().Add(10 * time.Minute).Unix(), Invite: invite}
 	raw, _ := json.Marshal(f)
-	return cfg.AuthCodeURL(f.State, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)), s.Seal(string(raw)), nil
+	return cfg.AuthCodeURL(f.State, oidc.Nonce(f.Nonce), oauth2.S256ChallengeOption(f.Verifier)), s.For("oidc").Seal(string(raw)), nil
 }
 
 // FlowInvite is the token of the invitation a login attempt began at, or "".
 func FlowInvite(s Secret, cookie string) string {
 	var f flow
-	if raw, err := s.Open(cookie); err == nil {
+	if raw, err := s.For("oidc").Open(cookie); err == nil {
 		json.Unmarshal([]byte(raw), &f)
 	}
 	return f.Invite
@@ -192,7 +192,7 @@ func FlowInvite(s Secret, cookie string) string {
 func OIDCFinish(ctx context.Context, d *sql.DB, s Secret, cookie, state, code, baseURL string) (*User, error) {
 	ctx, cancel := providerContext(ctx)
 	defer cancel()
-	raw, err := s.Open(cookie)
+	raw, err := s.For("oidc").Open(cookie)
 	if err != nil {
 		return nil, errors.New("login expired, try again")
 	}
@@ -293,9 +293,15 @@ func oidcUser(d *sql.DB, p *Provider, subject, email, name, invite string, admin
 		return nil, errors.New("the login provider did not share a verified email address")
 	}
 	// First OIDC login of an existing local account links it by email.
-	if d.QueryRow(`SELECT id FROM users WHERE email = ? AND oidc_subject IS NULL`, email).Scan(&id) == nil {
+	var unproven bool
+	if d.QueryRow(`SELECT id, email_unproven FROM users WHERE email = ? AND oidc_subject IS NULL`, email).Scan(&id, &unproven) == nil {
 		if !verified {
 			return nil, providerFailed(errors.New("oidc: not linking " + email + " to an existing account: email_verified is not true"))
+		}
+		// Otherwise a member could take somebody's address, and wait inside the
+		// account until its real owner signs in.
+		if unproven {
+			return nil, errors.New("there is an account for " + email + " already, but nobody confirmed that the address is its owner's; ask an admin to do that under People")
 		}
 		d.Exec(`UPDATE users SET oidc_issuer = ?, oidc_subject = ? WHERE id = ?`, p.Issuer, subject, id)
 		d.Exec(`DELETE FROM signin_links WHERE user_id = ?`, id) // an invitation is used up now

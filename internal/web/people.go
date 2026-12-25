@@ -18,6 +18,7 @@ type member struct {
 	ID, Name, Email    string
 	Admin, Off         bool
 	HasPass, SSO       bool
+	Unproven           bool  // nobody vouches for the address
 	Seen, Made, Expiry int64 // Expiry: of the link they have, if any
 	Channels, Places   int
 
@@ -39,7 +40,7 @@ func (m member) Invited() bool { return !m.HasPass && !m.SSO }
 
 // members returns everybody, or only the one with the id.
 func (s *Server) members(id string) ([]member, error) {
-	rows, err := s.DB.Query(`SELECT id, name, email, is_admin, disabled, password_hash IS NOT NULL, oidc_subject IS NOT NULL,
+	rows, err := s.DB.Query(`SELECT id, name, email, is_admin, disabled, password_hash IS NOT NULL, oidc_subject IS NOT NULL, email_unproven,
 		coalesce((SELECT p.name FROM oidc_providers p WHERE rtrim(p.issuer, '/') = rtrim(users.oidc_issuer, '/') LIMIT 1), 'Single sign-on'),
 		coalesce(last_seen_at, 0), created_at, coalesce((SELECT expires_at FROM signin_links WHERE user_id = users.id), 0),
 		(SELECT count(*) FROM subs WHERE user_id = users.id), (SELECT count(*) FROM places WHERE user_id = users.id)
@@ -52,7 +53,7 @@ func (s *Server) members(id string) ([]member, error) {
 	for rows.Next() {
 		var m member
 		var provider string
-		if err := rows.Scan(&m.ID, &m.Name, &m.Email, &m.Admin, &m.Off, &m.HasPass, &m.SSO, &provider, &m.Seen, &m.Made, &m.Expiry, &m.Channels, &m.Places); err != nil {
+		if err := rows.Scan(&m.ID, &m.Name, &m.Email, &m.Admin, &m.Off, &m.HasPass, &m.SSO, &m.Unproven, &provider, &m.Seen, &m.Made, &m.Expiry, &m.Channels, &m.Places); err != nil {
 			return nil, err
 		}
 		var by []string
@@ -149,7 +150,8 @@ func (s *Server) person(w http.ResponseWriter, r *http.Request, problem error) {
 		return
 	}
 	m := found[0]
-	data := M{"M": m, "Name": m.Name, "Email": m.Email, "Admin": m.Admin, "Devices": s.signedIn(m.ID), "NoPassword": s.setting("oidc_only") == "1",
+	_, has := s.provider()
+	data := M{"M": m, "Name": m.Name, "Email": m.Email, "Admin": m.Admin, "Devices": s.signedIn(m.ID), "NoPassword": s.setting("oidc_only") == "1", "Vouch": m.Unproven && !m.SSO && has,
 		"Since": time.Unix(m.Made, 0).In(zone(r)).Format("2 January 2006")}
 	if tok, until := auth.OpenLink(s.DB, s.Secret, m.ID); tok != "" && !m.Off {
 		data["Link"], data["Until"] = baseURL(r)+"/join/"+tok, time.Unix(until, 0).In(zone(r)).Format("2 January, 15:04")
@@ -190,9 +192,15 @@ func (s *Server) savePerson(w http.ResponseWriter, r *http.Request) {
 	to, msg := page, ""
 	switch do {
 	case "save":
-		if err := auth.SetProfile(s.DB, id, r.FormValue("name"), r.FormValue("email")); err != nil {
+		if err := auth.SetProfile(s.DB, id, r.FormValue("name"), r.FormValue("email"), false); err != nil {
 			s.person(w, r, err)
 			return
+		}
+		if r.FormValue("vouch") == "1" {
+			if err := auth.SetUnproven(s.DB, id, false); err != nil {
+				s.broken(w, r, err)
+				return
+			}
 		}
 		_, err = s.DB.Exec(`UPDATE users SET is_admin = ? WHERE id = ?`, admin, id)
 		msg = "Saved"

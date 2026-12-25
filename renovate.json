@@ -11,6 +11,18 @@
       "automergeType": "branch"
     },
     {
+      "description": "Wait before taking new Go modules and actions: a hijacked release is usually found within days",
+      "matchManagers": ["gomod", "github-actions"],
+      "matchUpdateTypes": ["major", "minor", "patch"],
+      "minimumReleaseAge": "3 days"
+    },
+    {
+      "description": "An action whose tag moved to another commit is for a person to look at",
+      "matchManagers": ["github-actions"],
+      "matchUpdateTypes": ["digest"],
+      "automerge": false
+    },
+    {
       "description": "Keep majors in PRs (no automerge)",
       "matchUpdateTypes": ["major"],
       "automerge": false

@@ -6,6 +6,7 @@
 {{template "problem" .}}
 <form class="form" method="post" action="{{$to}}" data-part><div class="pair"><label class="field"><span>Name</span><input type="text" name="name" value="{{.Name}}" maxlength="80" autocomplete="off"></label>
 <label class="field"><span>Email</span><input type="email" name="email" value="{{.Email}}" autocomplete="off" required></label></div>
+{{if .Vouch}}<label class="tick"><input type="checkbox" name="vouch" value="1"><span><b>This address is theirs</b><small>They typed it themselves. Tick this when you know that it is right, so that single sign-on can open this account.</small></span></label>{{end}}
 {{template "roles" .}}<div><button class="btn{{if not .Link}} main{{end}}" name="do" value="save">Save</button></div></form>
 <div class="group"><h2>Signing in</h2><ul class="set">
 {{if .M.Invited}}{{if not .M.Off}}<li><span><b>Invitation</b><small>{{if .Link}}A new link ends the one above.{{else}}There is no link that still works.{{end}}</small></span><form method="post" action="{{$to}}" data-part><button class="btn" name="do" value="link">Make a new link</button></form></li>{{end}}

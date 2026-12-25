@@ -114,6 +114,11 @@ func run(cmd string, args []string) error {
 		if _, err := os.Stat(args[0]); err == nil {
 			return fmt.Errorf("%s exists already", args[0])
 		}
+		f, err := os.OpenFile(args[0], os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600) // SQLite fills an empty file
+		if err != nil {
+			return err
+		}
+		f.Close()
 		if _, err := d.Exec(`VACUUM INTO ?`, args[0]); err != nil {
 			return fmt.Errorf("backup: %w", err)
 		}
@@ -172,7 +177,8 @@ func serve(d *sql.DB, dataDir, port string) error {
 	lib := &relay.Library{DB: d}
 	store := &relay.Store{DB: d, Secret: secret}
 	syncer := relay.NewSyncer(lib, store, clients.Open)
-	srv := &web.Server{DB: d, Lib: lib, Store: store, Sync: syncer, YT: yt.New(), Clients: clients, Secret: secret, DataDir: dataDir, Version: version}
+	srv := &web.Server{DB: d, Lib: lib, Store: store, Sync: syncer, YT: yt.New(), Clients: clients, Secret: secret, DataDir: dataDir, Version: version,
+		TrustProxy: on("TRUST_PROXY_HEADERS")}
 	handler, err := srv.Handler()
 	if err != nil {
 		return err
@@ -185,7 +191,9 @@ func serve(d *sql.DB, dataDir, port string) error {
 	work.Go(func() { syncer.Run(ctx) })
 	work.Go(func() { srv.Caretaker(ctx) })
 
-	httpSrv := &http.Server{Addr: ":" + port, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute}
+	httpSrv := &http.Server{Addr: ":" + port, Handler: handler, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute,
+		// Long enough for the largest upload on a slow line.
+		ReadTimeout: 10 * time.Minute, WriteTimeout: 15 * time.Minute}
 	work.Go(func() {
 		<-ctx.Done()
 		shut, cancel := context.WithTimeout(context.Background(), 5*time.Second)

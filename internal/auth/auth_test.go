@@ -134,6 +134,12 @@ func TestSecretSealOpen(t *testing.T) {
 	if got, err := s2.Open(sealed); err != nil || got != "client-secret" {
 		t.Errorf("open = %q, %v", got, err)
 	}
+	if _, err := s1.For("cookie").Open(sealed); err == nil {
+		t.Error("a stored value opened as a cookie")
+	}
+	if got, err := s2.For("cookie").Open(s1.For("cookie").Seal("x")); err != nil || got != "x" {
+		t.Errorf("open for one purpose = %q, %v", got, err)
+	}
 	t.Setenv("SUBRELAY_SECRET", "other")
 	s3, _ := LoadSecret(dir)
 	if _, err := s3.Open(sealed); err == nil {

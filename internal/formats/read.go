@@ -5,6 +5,8 @@ import (
 	"archive/zip"
 	"bufio"
 	"bytes"
+	"cmp"
+	"context"
 	"database/sql"
 	"encoding/csv"
 	"encoding/json"
@@ -15,9 +17,12 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
+	"time"
 
-	_ "modernc.org/sqlite"
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 
 	"github.com/samumatic/subrelay/internal/yt"
 )
@@ -27,7 +32,16 @@ import (
 const (
 	MaxFile     = 64 << 20
 	maxUnpacked = 512 << 20
+	// A small file can unpack to, or be parsed into, far more than its size.
+	maxTables = 256 << 20 // tables of one archive, unpacked
+	maxNodes  = 300_000   // lists and objects, or tags
+	maxValues = 2_000_000
+	maxItems  = 50_000
+	maxGroups = 100 // of one channel
+	sqliteFor = 20 * time.Second
 )
+
+var errTooBig = errors.New("that file holds far more than a list of channels")
 
 // Item is one channel found in a file. Ref is set instead of ID when the file
 // only gives a handle or an old-style address that YouTube has to resolve.
@@ -58,6 +72,7 @@ var (
 type collector struct {
 	file File
 	at   map[string]int
+	over bool // more than maxItems
 }
 
 func (c *collector) add(it Item) {
@@ -71,18 +86,26 @@ func (c *collector) add(it Item) {
 			have.Title = it.Title
 		}
 		for _, g := range it.Groups {
-			if !fold(have.Groups, g) {
+			if len(have.Groups) < maxGroups && !fold(have.Groups, g) {
 				have.Groups = append(have.Groups, g)
 			}
 		}
 		return
 	}
+	if len(c.file.Items) >= maxItems {
+		c.over = true
+		return
+	}
+	it.Groups = it.Groups[:min(len(it.Groups), maxGroups)]
 	c.at[key] = len(c.file.Items)
 	c.file.Items = append(c.file.Items, it)
 }
 
 func (c *collector) miss(what string) {
 	if what = strings.TrimSpace(what); what != "" && len(c.file.Missed) < 200 {
+		if len(what) > 300 {
+			what = strings.ToValidUTF8(what[:300], "")
+		}
 		c.file.Missed = append(c.file.Missed, what)
 	}
 }
@@ -134,6 +157,9 @@ func Read(data []byte, tmpDir string) (File, error) {
 			c.lines(data)
 		}
 	}
+	if err == nil && c.over {
+		err = errTooBig
+	}
 	if err != nil {
 		return File{}, err
 	}
@@ -160,6 +186,7 @@ func (c *collector) zip(data []byte, tmpDir string) error {
 		defer r.Close()
 		return c.sqlite(r, tmpDir)
 	}
+	left := int64(maxTables)
 	// Takeout translates its folder and file names, so every table is tried.
 	for _, f := range zr.File {
 		if !strings.EqualFold(path.Ext(f.Name), ".csv") || f.UncompressedSize64 > MaxFile {
@@ -169,8 +196,11 @@ func (c *collector) zip(data []byte, tmpDir string) error {
 		if err != nil {
 			continue
 		}
-		body, err := io.ReadAll(io.LimitReader(r, MaxFile))
+		body, err := io.ReadAll(io.LimitReader(r, min(MaxFile, left)))
 		r.Close()
+		if left -= int64(len(body)); left <= 0 {
+			return errTooBig
+		}
 		if err == nil && c.csv(bytes.TrimPrefix(body, []byte("\xef\xbb\xbf"))) {
 			return nil
 		}
@@ -195,7 +225,20 @@ func (c *collector) sqlite(r io.Reader, tmpDir string) error {
 		return err
 	}
 	defer d.Close()
-	rows, err := d.Query(`SELECT uid, service_id, coalesce(url, ''), coalesce(name, '') FROM subscriptions`)
+	ctx, cancel := context.WithTimeout(context.Background(), sqliteFor)
+	defer cancel()
+	conn, err := d.Conn(ctx)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if _, err := sqlite.Limit(conn, sqlite3.SQLITE_LIMIT_LENGTH, 1<<20); err != nil {
+		return err
+	}
+	if !plainTable(ctx, conn, "subscriptions") {
+		return errors.New("that database is not a NewPipe backup")
+	}
+	rows, err := conn.QueryContext(ctx, `SELECT uid, service_id, coalesce(url, ''), coalesce(name, '') FROM subscriptions LIMIT ?`, maxItems+1)
 	if err != nil {
 		return errors.New("that database is not a NewPipe backup")
 	}
@@ -205,7 +248,11 @@ func (c *collector) sqlite(r io.Reader, tmpDir string) error {
 		uid int64
 	}
 	var subs []sub
+	n = 0
 	for rows.Next() {
+		if n++; n > maxItems {
+			return errTooBig
+		}
 		var s sub
 		var service int
 		var url string
@@ -225,23 +272,67 @@ func (c *collector) sqlite(r io.Reader, tmpDir string) error {
 	if rows.Err() != nil {
 		return errors.New("that backup is damaged")
 	}
-	groups := map[int64][]string{}
-	if g, err := d.Query(`SELECT j.subscription_id, g.name FROM feed_group_subscription_join j
-		JOIN feed_group g ON g.uid = j.group_id ORDER BY g.sort_order`); err == nil { // old backups have no groups
-		for g.Next() {
-			var uid int64
-			var name string
-			if g.Scan(&uid, &name) == nil {
-				groups[uid] = append(groups[uid], name)
-			}
-		}
-		g.Close()
-	}
+	rows.Close()
+	groups := newPipeGroups(ctx, conn)
 	for _, s := range subs {
 		s.Groups = groups[s.uid]
 		c.add(s.Item)
 	}
 	return nil
+}
+
+// plainTable reports that a table is really stored in the file. A made-up
+// database can have a view, or a column that is computed, in its place, and
+// those run whatever its maker wrote.
+func plainTable(ctx context.Context, conn *sql.Conn, name string) bool {
+	var tables, computed int
+	err := conn.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE type = 'table' AND rootpage > 0 AND name = ?`, name).Scan(&tables)
+	if err != nil || tables != 1 {
+		return false
+	}
+	err = conn.QueryRowContext(ctx, `SELECT count(*) FROM pragma_table_xinfo(?) WHERE hidden != 0`, name).Scan(&computed)
+	return err == nil && computed == 0
+}
+
+// newPipeGroups reads the groups of each subscription. Old backups have none.
+func newPipeGroups(ctx context.Context, conn *sql.Conn) map[int64][]string {
+	out := map[int64][]string{}
+	if !plainTable(ctx, conn, "feed_group") || !plainTable(ctx, conn, "feed_group_subscription_join") {
+		return out
+	}
+	names, order := map[int64]string{}, map[int64]int{}
+	g, err := conn.QueryContext(ctx, `SELECT uid, name FROM feed_group ORDER BY sort_order LIMIT 1000`)
+	if err != nil {
+		return out
+	}
+	defer g.Close()
+	for g.Next() {
+		var uid int64
+		var name string
+		if g.Scan(&uid, &name) == nil {
+			names[uid], order[uid] = name, len(order)
+		}
+	}
+	g.Close()
+	j, err := conn.QueryContext(ctx, `SELECT subscription_id, group_id FROM feed_group_subscription_join LIMIT ?`, maxValues)
+	if err != nil {
+		return out
+	}
+	defer j.Close()
+	in := map[int64][]int64{}
+	for j.Next() {
+		var uid, group int64
+		if j.Scan(&uid, &group) == nil && names[group] != "" && len(in[uid]) < maxGroups {
+			in[uid] = append(in[uid], group)
+		}
+	}
+	for uid, list := range in {
+		slices.SortFunc(list, func(a, b int64) int { return cmp.Compare(order[a], order[b]) })
+		for _, group := range list {
+			out[uid] = append(out[uid], names[group])
+		}
+	}
+	return out
 }
 
 type outline struct {
@@ -262,6 +353,9 @@ type opmlDoc struct {
 
 func (c *collector) opml(data []byte) error {
 	c.file.App = "file"
+	if bytes.Count(data, []byte("<")) > maxNodes {
+		return errTooBig
+	}
 	var doc opmlDoc
 	if err := xml.Unmarshal(data, &doc); err != nil {
 		return fmt.Errorf("that is not a valid OPML file: %w", err)
@@ -302,15 +396,27 @@ func (c *collector) opml(data []byte) error {
 // csv reads Google Takeout's table in any language, and similar ones: every
 // row that starts with a channel id or holds a channel address.
 func (c *collector) csv(data []byte) bool {
+	if bytes.Count(data, []byte(",")) > maxValues {
+		return false
+	}
 	rd := csv.NewReader(bytes.NewReader(data))
 	rd.FieldsPerRecord = -1
 	rd.LazyQuotes = true
-	rows, err := rd.ReadAll()
-	if err != nil {
-		return false
-	}
-	found := false
-	for i, row := range rows {
+	rd.ReuseRecord = true
+	found, columns, last := false, 0, ""
+	for i := 0; ; i++ {
+		row, err := rd.Read()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			c.file, c.at, c.over = File{}, nil, false
+			return false
+		}
+		if i == 0 {
+			columns = len(row)
+		}
+		last = row[0]
 		if len(row) < 2 {
 			continue
 		}
@@ -340,7 +446,7 @@ func (c *collector) csv(data []byte) bool {
 		return false
 	}
 	c.file.App = "file"
-	if len(rows[0]) == 3 && reID.MatchString(rows[len(rows)-1][0]) {
+	if columns == 3 && reID.MatchString(last) {
 		c.file.App = "takeout"
 	}
 	return true
@@ -369,6 +475,9 @@ func (c *collector) lines(data []byte) {
 // LibreTube, Invidious, Piped, and SubRelay, and anything shaped like them.
 func (c *collector) json(data []byte) error {
 	c.file.App = "file"
+	if bytes.Count(data, []byte("{"))+bytes.Count(data, []byte("[")) > maxNodes || bytes.Count(data, []byte(",")) > maxValues {
+		return errTooBig
+	}
 	dec := json.NewDecoder(bytes.NewReader(data))
 	for {
 		var v any
@@ -424,7 +533,7 @@ func (c *collector) value(v any, group string, depth int) {
 			for _, k := range []string{"groups", "tags"} {
 				if list, ok := v[k].([]any); ok {
 					for _, g := range list {
-						if s, ok := g.(string); ok && s != "" && !fold(it.Groups, s) {
+						if s, ok := g.(string); ok && s != "" && len(it.Groups) < maxGroups && !fold(it.Groups, s) {
 							it.Groups = append(it.Groups, s)
 						}
 					}
